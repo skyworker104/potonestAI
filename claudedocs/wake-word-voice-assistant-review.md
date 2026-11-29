@@ -164,3 +164,25 @@
 - Claude in Chrome 테두리 효과 GPU 보고: https://claudeissues.com/issue/52826-bug-claude-in-chrome-agent-glow-border-pegs-gpu-at-150-on-120hz-displays
 - 안드로이드 크롬 화면 꺼짐 시 마이크 중단: https://lists.w3.org/Archives/Public/public-webrtc-logs/2020Mar/0129.html
 - 안드로이드 마이크 포그라운드 서비스: https://docs.agora.io/en/help/quality-issues/android_background
+
+### 태블릿 실측과 진단 (2026-11-29) — hey_jarvis는 한국어 발음을 못 잡는다
+
+| 항목 | 결과 |
+|---|---|
+| CPU | 추론 1회 약 10ms / 80ms → 코어 1개의 약 13% (8코어). 50ms 넘는 멈칫 0~1회 — 충분히 가볍다 |
+| 감지율 | "헤이 자비스" 18번 중 1번(6%), 대부분 최고 점수 0.1~0.3 |
+| 소리 경로 | 녹음은 깨끗함(배경 대비 약 35dB, 끊김 없음). 소리 처리를 켜면 입력이 1.0까지 차서 잘리고, 끄면 0.75 |
+| Web Speech 공존 | 웨이크워드는 계속 동작, Web Speech는 결과 없음 — 경합 의심(미확정). 설계대로 전환 시 한쪽을 멈춘다 |
+
+같은 모델에 맥에서 다시 넣은 점수:
+
+| 소리 | 점수 |
+|---|---|
+| 태블릿 녹음(사용자 "헤이 자비스") | 0.10 (음량 0.3배 0.09 / 2배 0.24) |
+| 영어 합성 Daniel "hey jarvis" | 0.96 (음량과 무관) |
+| 영어 합성 Samantha "hey jarvis" | 0.40 |
+| 한국어 합성 Yuna "헤이 자비스" / "헤이 쟈비스" / "hey jarvis" | 0.004 / 0.003 / 0.004 |
+
+결론: 태블릿 소리 경로 문제가 아니라 **발음 문제**다. 영어 화자로 학습된 모델이라 한국어
+발음은 같은 문구라도 거의 반응하지 않는다. → 한국어로 학습한 모델이 필요하다
+(`scripts/train-wakeword.sh`, LiveKit Cloud 무료 계정). 문구는 바꿔도 학습 방법은 같다.

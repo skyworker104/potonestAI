@@ -1464,7 +1464,7 @@ def thumb(item_id: str):
 _ASSET_V = re.compile(r"([\w.\-/]+\.(?:js|css))\?v=[^\"']*")
 
 
-def _stamped_index():
+def _stamped_index(page="index.html"):
     """index.html의 ?v= 를 파일의 실제 수정시각으로 바꿔 내보낸다.
 
     번호를 손으로 올리는 방식은 잊기 쉽다 — 실제로 views.js를 고치고 ?v=를
@@ -1472,7 +1472,7 @@ def _stamped_index():
     파일이 바뀌면 주소가 자동으로 달라지도록 서버가 채워 넣는다.
     (CDN 주소는 ?v= 가 없어 건드리지 않는다.)
     """
-    html = (FRONTEND_DIR / "index.html").read_text(encoding="utf-8")
+    html = (FRONTEND_DIR / page).read_text(encoding="utf-8")
 
     def stamp(m):
         name = m.group(1)
@@ -1489,6 +1489,12 @@ def _stamped_index():
 def index():
     # 캐시 방지 — 여기서 스크립트 주소가 정해지므로 이 문서만은 매번 새로 받아야 한다
     return HTMLResponse(_stamped_index(), headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/wakeword-poc.html", response_class=HTMLResponse)
+def wakeword_poc():
+    # 측정 페이지도 같은 방식 — 태블릿이 예전 측정 스크립트를 캐시에서 써서 새 항목이 빠졌다
+    return HTMLResponse(_stamped_index("wakeword-poc.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.websocket("/{path:path}")

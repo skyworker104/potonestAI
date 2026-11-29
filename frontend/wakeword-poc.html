@@ -1,0 +1,124 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>웨이크워드 측정</title>
+<!-- 웨이크워드 PoC 측정 페이지 — 태블릿 크롬에서 인식률·오탐률·CPU·마이크 공존을 잰다.
+     설계: claudedocs/wake-word-voice-assistant-review.md §8 1단계 -->
+<script type="importmap">
+{ "imports": {
+  "onnxruntime-web/wasm": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.wasm.min.mjs"
+} }
+</script>
+<style>
+  :root {
+    --bg: #0f1117; --card: #181b24; --fg: #e8eaf0; --muted: #8b91a3;
+    --accent: #4f8cff; --ok: #3ecf8e; --warn: #f5a524; --line: rgba(139,145,163,.25);
+    --glow-listen: 79,140,255;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 15px/1.5 -apple-system, "Noto Sans KR", sans-serif; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  .sub { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+  .grid { display: grid; gap: 12px; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+  .card h2 { font-size: 15px; margin: 0 0 10px; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 8px 0 4px; }
+  select, input { width: 100%; padding: 8px; border-radius: 8px;
+         border: 1px solid var(--line); background: #10131a; color: var(--fg); font: inherit; }
+  button { font: inherit; padding: 10px 14px; border-radius: 10px; border: 1px solid var(--line);
+           background: #222736; color: var(--fg); cursor: pointer; }
+  button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  button:disabled { opacity: .45; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+  .meter { height: 18px; background: #10131a; border-radius: 9px; overflow: hidden; position: relative; }
+  .meter > div { height: 100%; width: 0; background: var(--accent); }
+  .meter .th { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--warn); }
+  .stats { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; font-size: 14px; margin: 0; }
+  .stats dt { color: var(--muted); }
+  .stats dd { margin: 0; font-variant-numeric: tabular-nums; }
+  #log { max-height: 220px; overflow: auto; font-size: 13px; font-variant-numeric: tabular-nums; }
+  #log div { padding: 3px 0; border-bottom: 1px solid var(--line); }
+  .status { font-size: 14px; margin-top: 8px; color: var(--muted); }
+  .big { font-size: 28px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* 상태 표시 테두리 시안 — 감지되면 1.5초 켜진다. 대기 중엔 애니메이션 없음 */
+  #edge { position: fixed; inset: 0; pointer-events: none; z-index: 9999; opacity: 0;
+          box-shadow: inset 0 0 0 4px rgba(var(--glow-listen), .9),
+                      inset 0 0 40px 12px rgba(var(--glow-listen), .55);
+          transition: opacity 200ms ease; }
+  #edge.on { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="edge"></div>
+<h1>웨이크워드 측정</h1>
+<p class="sub">태블릿 크롬에서 웨이크워드 모델의 감지율·오탐·CPU를 잽니다.
+  결과는 서버의 data/wakeword/poc-results.jsonl에 저장됩니다.</p>
+
+<div class="grid">
+  <section class="card">
+    <h2>1. 모델</h2>
+    <label for="model">모델 (data/wakeword/*.onnx)</label>
+    <select id="model"></select>
+    <label for="threshold">감지 기준 점수 (0~1, 기본 0.5)</label>
+    <input id="threshold" type="number" min="0.05" max="0.99" step="0.05" value="0.5">
+    <div class="row">
+      <button id="start" class="primary">듣기 시작</button>
+      <button id="stop" disabled>멈춤</button>
+    </div>
+    <div class="status" id="status">대기</div>
+  </section>
+
+  <section class="card">
+    <h2>2. 실시간 점수</h2>
+    <div class="meter"><div id="bar"></div><span class="th" id="thmark"></span></div>
+    <div class="row" style="align-items:baseline">
+      <span class="big" id="score">0.00</span><span class="status" id="peak">최고 0.00</span>
+    </div>
+    <div class="row">
+      <button id="tried">말했어요 +1</button>
+      <button id="reset">측정 초기화</button>
+    </div>
+    <p class="status">감지율 측정: 웨이크워드를 말할 때마다 "말했어요 +1"을 누르세요.<br>
+      오탐 측정: 아무 말 없이(또는 배경음만 틀고) 오래 켜 두세요.</p>
+  </section>
+
+  <section class="card">
+    <h2>3. 측정 결과</h2>
+    <dl class="stats">
+      <dt>측정 시간</dt><dd id="s-elapsed">0분 0초</dd>
+      <dt>말한 횟수</dt><dd id="s-attempts">0</dd>
+      <dt>감지 횟수</dt><dd id="s-detections">0</dd>
+      <dt>감지율</dt><dd id="s-recall">-</dd>
+      <dt>시간당 감지</dt><dd id="s-perhour">-</dd>
+      <dt>추론 시간</dt><dd id="s-infer">-</dd>
+      <dt>CPU 점유(추정)</dt><dd id="s-cpu">-</dd>
+      <dt>멈칫(50ms+)</dt><dd id="s-long">0</dd>
+    </dl>
+    <label for="note">메모 (환경: 조용함 / 슬라이드쇼 음악 / TV, 거리 등)</label>
+    <input id="note" type="text" placeholder="예: 거실, 2m, 슬라이드쇼 음악">
+    <div class="row"><button id="save" class="primary">결과 저장</button></div>
+    <div class="status" id="saved"></div>
+  </section>
+
+  <section class="card">
+    <h2>4. 배경음 · 공존 테스트</h2>
+    <label for="bgfile">배경음 파일 (음악·동영상 — 소음 속 감지·오탐 측정용)</label>
+    <input id="bgfile" type="file" accept="audio/*,video/*">
+    <audio id="bg" loop controls style="width:100%;margin-top:8px"></audio>
+    <div class="row"><button id="coexist">Web Speech 동시 사용 테스트</button></div>
+    <div class="status" id="coexist-status">듣는 중에 누르고 아무 말이나 한 마디 하세요.
+      기존 음성 인식(Web Speech)과 웨이크워드 감지가 함께 동작하는지 확인합니다.</div>
+  </section>
+
+  <section class="card" style="grid-column: 1 / -1">
+    <h2>감지 기록</h2>
+    <div id="log"></div>
+  </section>
+</div>
+
+<script type="module" src="wakeword-poc.js"></script>
+</body>
+</html>

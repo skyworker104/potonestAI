@@ -56,8 +56,8 @@
 | 후보 | 판단 | 근거 |
 |---|---|---|
 | Picovoice Porcupine | **제외** | 한국어·커스텀 단어 지원은 좋으나 무료 플랜이 2026-06-30 종료, 비상업 플랜 계획 없음. 유효한 키 없이는 SDK가 동작하지 않음 |
-| **openWakeWord 계열 직접 학습** | **1순위** | 오픈소스. TTS 합성 음성으로 학습(녹음 불필요), ONNX 출력. 브라우저 실행 포트(`openwakeword-wasm-browser`, `openwakeword-js`) 존재. 한국어 단어 적용 논문 사례("하나") 있음 |
-| livekit-wakeword | 학습 도구 후보 | openWakeWord 호환 ONNX. 다국어 TTS 백엔드(VoxCPM, 30개 언어)로 비영어 학습 지원. 단 비영어 정확도는 영어보다 낮다고 명시 — 샘플 수를 늘려야 함. 브라우저·안드로이드 SDK는 없음(모델만 활용) |
+| **LiveKit WakeWord (v2.1.3)** | **채택** | Apache-2.0. 2026-11 기준 openWakeWord 기반이 아니라 자체 사전학습 인코더를 쓰며, 같은 벤치마크(0.5회/시간 오탐 기준)에서 감지율 89% vs openWakeWord 46%로 보고(자사 벤치마크라 유리할 수 있음). 브라우저 JS 클라이언트(`@livekit/wakeword`, onnxruntime-web)가 있고 모델 약 7MB, 80ms 처리에 약 1ms. 학습 음성은 LiveKit Cloud TTS로 생성 — 무료 Build 플랜(카드 불필요, 월 $2.50 크레딧)이 필요. `--language ko` 지원, 비영어는 비슷한 말(hard negative)을 직접 적어야 함 |
+| openWakeWord 직접 학습 | 대안 | 오픈소스, 로컬 TTS(Piper 등)로 학습 가능해 클라우드 계정 불필요. 한국어 적용 논문 사례("하나") 있음. 감지율은 위보다 낮게 보고됨 |
 | sherpa-onnx KWS | 보류 | WASM·안드로이드 지원은 되나 한국어 키워드 스포팅 모델을 찾지 못함 |
 
 **기본 웨이크워드 추천 기준**: 3~4음절 이상, 파열음·된소리 등 뚜렷한 자음, 일상 대화·
@@ -120,7 +120,7 @@
 ## 8. 단계 계획
 
 1. **웨이크워드 PoC** — "헤이 포토"를 학습해 태블릿 크롬에서 인식률·오탐률·CPU
-   점유를 실측(조용할 때 / 슬라이드쇼 음악 중).
+   점유를 실측(조용할 때 / 슬라이드쇼 음악 중). → 진행 상황은 §9.
 2. **상태 기계 + 테두리 UI + A 엔진** — 깨우기 → 응답 → 명령 → 대기 복귀를 무료 경로로 완성.
 3. **엔진 어댑터 + Gemini Live(무료 등급)** — 단기 토큰 엔드포인트, `execute` 도구 연결.
    한국어 품질 확인. 무료 한도를 넘으면 A 엔진으로 자동 전환.
@@ -134,10 +134,24 @@
 - 크롬에서 웨이크워드 스트림과 Web Speech의 마이크 공존 여부
 - Gemini Live의 한국어 품질과 무료 등급 한도
 
+## 9. 1단계 PoC — 측정 도구 (2026-11-29)
+
+| 파일 | 역할 |
+|---|---|
+| `frontend/wakeword-poc.html`, `wakeword-poc.js` | 측정 페이지(`/wakeword-poc.html`). 실시간 점수, 감지율("말했어요 +1"), 시간당 감지(오탐), 추론 시간·CPU 추정, 50ms+ 멈칫 횟수, 배경음 재생, Web Speech 공존 테스트, 감지 시 테두리 빛 시안 |
+| `backend/wakeword.py` | `/api/wakeword/models`(data/wakeword/*.onnx 제공), `/api/wakeword/poc-result(s)`(결과를 data/wakeword/poc-results.jsonl에 저장 — SSH로 확인) |
+| `frontend/vendor/livekit-wakeword/` | JS 클라이언트 원본 dist(약 50KB). onnxruntime-web 1.31.1은 CDN(jsdelivr) |
+| `scripts/fetch-wakeword-model.sh` | 비교용 기성 모델 hey_jarvis 내려받기 — "헤이 포토" 전에도 CPU·공존을 잴 수 있음 |
+| `scripts/train-wakeword.sh` | 맥에서 "헤이 포토" 학습·평가 → data/wakeword/hey_photo.onnx |
+
+맥 크롬에서 확인한 것: 모델 로드 0.7초. 합성 음성 "hey jarvis" 10개 목소리의 점수
+0.16~0.96(6/10이 0.5 이상), 무관한 문장 0.001 — 측정 경로가 제대로 동작함을 확인.
+마이크 실측과 "헤이 포토" 학습은 아직(LiveKit Cloud 가입 필요).
+
 ## 출처
 
 - Picovoice 무료 플랜 종료: https://community.home-assistant.io/t/fyi-picovoice-confirmed-free-tier-accesskeys-will-stop-working-after-june-30-2026/1012744
-- livekit-wakeword: https://docs.livekit.io/agents/multimodality/audio/wakeword/
+- LiveKit WakeWord: https://github.com/livekit/livekit-wakeword (README·TRAINING.md·client/js), 가격 https://livekit.com/pricing
 - openWakeWord 한국어 적용 논문: https://arxiv.org/abs/2501.12194
 - openWakeWord 브라우저 포트: https://deepcorelabs.com/open-wake-word-on-the-web
 - sherpa-onnx: https://github.com/k2-fsa/sherpa-onnx

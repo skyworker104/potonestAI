@@ -1,0 +1,3 @@
+LiveKit WakeWord JS client (@livekit/wakeword 2.1.3, Apache-2.0)
+https://github.com/livekit/livekit-wakeword/tree/main/client/js
+원본 dist를 그대로 복사했다. onnxruntime-web은 wakeword-poc.html의 import map이 CDN에서 불러온다.

@@ -16,7 +16,7 @@ let running = false;
 let m = freshStats();
 
 function freshStats() {
-  return { start: 0, attempts: 0, detections: [], inferMs: [], peak: 0, longTasks: 0 };
+  return { start: 0, attempts: 0, detections: [], inferMs: [], peak: 0, longTasks: 0, micPeak: 0 };
 }
 
 /* ---------- 모델 목록 ---------- */
@@ -58,16 +58,20 @@ async function start() {
     const threshold = clamp(parseFloat($("threshold").value) || 0.5, 0.05, 0.99);
     $("thmark").style.left = `${threshold * 100}%`;
     listener = new WakeWordListener(model, { threshold, debounce: 2, onScores });
-    // 에코 캔슬: 스피커로 나가는 배경음·TTS를 마이크 입력에서 빼 달라고 요청한다
+    tapAudio(listener);
+    // 소리 처리: 스피커로 나가는 배경음·TTS를 빼고(에코 제거) 소음을 줄인다.
+    // 안드로이드에서는 이 처리가 음성을 뭉개 감지 점수를 떨어뜨릴 수 있어 끄고도 비교한다.
+    const proc = $("proc").checked;
     await listener.start({
-      constraints: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      constraints: { echoCancellation: proc, noiseSuppression: proc, autoGainControl: proc },
     });
     running = true;
     m = freshStats();
     m.start = performance.now();
     $("stop").disabled = false;
-    $("model").disabled = $("threshold").disabled = true;
-    setStatus(`듣는 중 — ${name}, 기준 ${threshold}`);
+    $("model").disabled = $("threshold").disabled = $("proc").disabled = true;
+    showMicInfo();
+    setStatus(`듣는 중 — ${name}, 기준 ${threshold}, 소리 처리 ${proc ? "켬" : "끔"}`);
     await requestWakeLock();
     detectLoop();
   } catch (e) {
@@ -84,7 +88,7 @@ async function stop() {
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   $("start").disabled = false;
   $("stop").disabled = true;
-  $("model").disabled = $("threshold").disabled = false;
+  $("model").disabled = $("threshold").disabled = $("proc").disabled = false;
   setStatus("멈춤");
 }
 
@@ -116,9 +120,87 @@ function timeInference(model) {
   };
 }
 
+/* 모델이 받는 소리(리샘플 전, 기기 샘플레이트) 그대로를 엿본다 — 음량 측정과 진단 녹음용.
+   listener는 매 80ms 조각마다 this.onAudio(buf)를 부르므로 인스턴스에서 덮어쓴다. */
+let recording = null;
+function tapAudio(l) {
+  const orig = l.onAudio.bind(l);
+  l.onAudio = (buf) => {
+    let peak = 0;
+    for (let i = 0; i < buf.length; i++) { const a = Math.abs(buf[i]); if (a > peak) peak = a; }
+    if (peak > m.micPeak) m.micPeak = peak;
+    if (recording) recording.chunks.push(buf.slice());
+    orig(buf);
+  };
+}
+
+function micInfo() {
+  if (!listener?.stream) return null;
+  const st = listener.stream.getAudioTracks()[0]?.getSettings?.() || {};
+  return {
+    context_rate: listener.context?.sampleRate,
+    track_rate: st.sampleRate ?? null,
+    echo_cancellation: st.echoCancellation ?? null,
+    noise_suppression: st.noiseSuppression ?? null,
+    auto_gain: st.autoGainControl ?? null,
+    device: st.deviceId ? st.deviceId.slice(0, 8) : null,
+  };
+}
+function showMicInfo() {
+  const i = micInfo();
+  if (!i) return;
+  $("mic-info").textContent = `마이크: ${i.context_rate}Hz · 에코제거 ${i.echo_cancellation} · `
+    + `소음제거 ${i.noise_suppression} · 자동음량 ${i.auto_gain}`;
+}
+
+async function recordClip() {
+  const out = $("record-status");
+  if (!running) { out.textContent = "먼저 '듣기 시작'을 누르세요."; return; }
+  if (recording) return;
+  $("record").disabled = true;
+  recording = { chunks: [], peakScore: 0 };
+  out.textContent = "녹음 중… 지금 웨이크워드를 말하세요 (3초)";
+  await new Promise((res) => setTimeout(res, 3000));
+  const rec = recording;
+  recording = null;
+  const rate = listener?.context?.sampleRate || 48000;
+  const wav = encodeWav(rec.chunks, rate);
+  const proc = $("proc").checked ? "on" : "off";
+  const q = new URLSearchParams({ proc, rate, peak: rec.peakScore.toFixed(3) });
+  try {
+    const r = await fetch(`/api/wakeword/recording?${q}`, {
+      method: "POST", headers: { "Content-Type": "audio/wav" }, body: wav,
+    });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+    const { name } = await r.json();
+    out.textContent = `보냈어요: ${name} — 녹음 중 최고 점수 ${rec.peakScore.toFixed(2)}`;
+    addLog(`진단 녹음 ${name} (소리 처리 ${proc}, 최고 ${rec.peakScore.toFixed(2)})`);
+  } catch (e) {
+    out.textContent = `보내기 실패: ${e.message}`;
+  }
+  $("record").disabled = false;
+}
+
+function encodeWav(chunks, rate) {
+  const n = chunks.reduce((a, c) => a + c.length, 0);
+  const buf = new ArrayBuffer(44 + n * 2);
+  const v = new DataView(buf);
+  const str = (o, t) => { for (let i = 0; i < t.length; i++) v.setUint8(o + i, t.charCodeAt(i)); };
+  str(0, "RIFF"); v.setUint32(4, 36 + n * 2, true); str(8, "WAVE");
+  str(12, "fmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true);
+  v.setUint16(34, 16, true); str(36, "data"); v.setUint32(40, n * 2, true);
+  let o = 44;
+  for (const c of chunks) for (let i = 0; i < c.length; i++, o += 2) {
+    v.setInt16(o, Math.max(-1, Math.min(1, c[i])) * 0x7fff, true);
+  }
+  return buf;
+}
+
 function onScores(scores) {
   const v = Math.max(0, ...Object.values(scores));
   if (v > m.peak) m.peak = v;
+  if (recording && v > recording.peakScore) recording.peakScore = v;
   $("bar").style.width = `${Math.min(v, 1) * 100}%`;
   $("score").textContent = v.toFixed(2);
   $("peak").textContent = `최고 ${m.peak.toFixed(2)}`;
@@ -146,6 +228,9 @@ function summary() {
     cpu_pct: avg && +((avg / STEP_MS) * 100).toFixed(1),
     long_tasks: m.longTasks,
     peak_score: +m.peak.toFixed(3),
+    audio_processing: $("proc").checked,
+    mic_peak: +m.micPeak.toFixed(3), // 입력 최대 진폭(0~1) — 0.05 미만이면 소리가 너무 작다
+    mic: micInfo(),
     coexist: m.coexist || null,
     detection_log: m.detections,
     user_agent: navigator.userAgent,
@@ -164,6 +249,7 @@ function renderStats() {
     : `평균 ${s.infer_avg_ms}ms · 95% ${s.infer_p95_ms}ms`;
   $("s-cpu").textContent = s.cpu_pct == null ? "-" : `${s.cpu_pct}% (코어 1개 기준)`;
   $("s-long").textContent = s.long_tasks;
+  $("s-mic").textContent = s.mic_peak ? `${s.mic_peak} ${s.mic_peak < 0.05 ? "(너무 작음)" : ""}` : "-";
 }
 setInterval(() => { if (running) renderStats(); }, 1000);
 
@@ -267,6 +353,7 @@ $("reset").onclick = () => {
 };
 $("save").onclick = save;
 $("coexist").onclick = coexistTest;
+$("record").onclick = recordClip;
 $("bgfile").onchange = (e) => {
   const f = e.target.files[0];
   if (!f) return;

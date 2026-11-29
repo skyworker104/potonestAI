@@ -64,6 +64,10 @@
     <select id="model"></select>
     <label for="threshold">감지 기준 점수 (0~1, 기본 0.5)</label>
     <input id="threshold" type="number" min="0.05" max="0.99" step="0.05" value="0.5">
+    <label style="display:flex;gap:8px;align-items:center;color:var(--fg)">
+      <input id="proc" type="checkbox" checked style="width:auto">
+      소리 처리 켜기 (에코 제거·소음 제거·자동 음량)
+    </label>
     <div class="row">
       <button id="start" class="primary">듣기 시작</button>
       <button id="stop" disabled>멈춤</button>
@@ -96,6 +100,7 @@
       <dt>추론 시간</dt><dd id="s-infer">-</dd>
       <dt>CPU 점유(추정)</dt><dd id="s-cpu">-</dd>
       <dt>멈칫(50ms+)</dt><dd id="s-long">0</dd>
+      <dt>입력 음량 최대</dt><dd id="s-mic">-</dd>
     </dl>
     <label for="note">메모 (환경: 조용함 / 슬라이드쇼 음악 / TV, 거리 등)</label>
     <input id="note" type="text" placeholder="예: 거실, 2m, 슬라이드쇼 음악">
@@ -109,6 +114,11 @@
     <input id="bgfile" type="file" accept="audio/*,video/*">
     <audio id="bg" loop controls style="width:100%;margin-top:8px"></audio>
     <div class="row"><button id="coexist">Web Speech 동시 사용 테스트</button></div>
+    <h2 style="margin-top:16px">5. 진단 녹음</h2>
+    <div class="row"><button id="record">3초 녹음 보내기</button></div>
+    <div class="status" id="record-status">듣는 중에 누르고 웨이크워드를 한 번 말하세요.
+      모델이 듣는 소리 그대로 서버(data/wakeword/recordings/)에 저장합니다.</div>
+    <div class="status" id="mic-info"></div>
     <div class="status" id="coexist-status">듣는 중에 누르고 아무 말이나 한 마디 하세요.
       기존 음성 인식(Web Speech)과 웨이크워드 감지가 함께 동작하는지 확인합니다.</div>
   </section>

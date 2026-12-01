@@ -320,8 +320,13 @@ let lastFinalText = "";
 let lastFinalAt = 0;
 
 // 듣기 방식 — "continuous": 끄기 전까지 계속 듣기 / "once": 한 번 말하면 실행하고 멈춤
+//            "wake": 「헤이 포토」로 불러서 깨우기 (웨이크워드 모드 — 아래 별도 절)
+const LISTEN_MODES = ["continuous", "once", "wake"];
 let listenMode = "continuous";
-try { listenMode = localStorage.getItem("pn-listen-mode") === "once" ? "once" : "continuous"; } catch (_) {}
+try {
+  const saved = localStorage.getItem("pn-listen-mode");
+  if (LISTEN_MODES.includes(saved)) listenMode = saved;
+} catch (_) {}
 let introShown = false;
 
 /* 마이크 아이콘과 상태 문구를 현재 상태에서 함께 계산한다.
@@ -329,10 +334,14 @@ let introShown = false;
    태블릿처럼 세션이 자주 끊기는 환경에서 파란 아이콘 + "듣고 있어요"가 남았다. */
 function renderVoiceUI(message) {
   const orb = $("#voice-orb");
-  orb.classList.toggle("listening", recognizing);
-  orb.classList.toggle("speaking", speaking);
-  orb.classList.toggle("armed", voiceMode && !recognizing && !speaking);
+  const wake = listenMode === "wake";
+  orb.classList.toggle("listening", wake ? wakeState === "listening" : recognizing);
+  orb.classList.toggle("speaking", wake ? wakeState === "speaking" : speaking);
+  orb.classList.toggle("armed", wake ? wakeState === "standby" : voiceMode && !recognizing && !speaking);
   let text = message;
+  if (text === undefined && wake) text = permissionDenied
+    ? "마이크 권한이 거부되었습니다. 브라우저 설정에서 허용해 주세요."
+    : wakeStatusText();
   if (text === undefined) {
     if (permissionDenied) text = "마이크 권한이 거부되었습니다. 브라우저 설정에서 허용해 주세요.";
     else if (speaking) text = "답변 중…";
@@ -368,8 +377,12 @@ function initRecognition() {
         if (text === lastFinalText && now - lastFinalAt < 2500) continue;
         lastFinalText = text;
         lastFinalAt = now;
+        if (wakeState !== "off") { onWakeUtterance(text); continue; }
         if (listenMode === "once") endVoiceSession();  // 한 번 듣기: 인식했으면 멈춘다
         handleUtterance(text);
+      } else if (wakeState === "listening") {
+        wakeInterimAt = Date.now();
+        setWakeState("listening", res[0].transcript);
       } else if (recognizing) {
         renderVoiceUI(res[0].transcript);
       }
@@ -378,12 +391,19 @@ function initRecognition() {
   r.onerror = (e) => {
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       permissionDenied = true;
-      endVoiceSession();
+      if (wakeState !== "off") backToStandby();
+      else endVoiceSession();
     }
     // no-speech · network · aborted 등은 무시 — onend가 이어서 재시작한다.
   };
   r.onend = () => {
     recognizing = false;
+    if (wakeState !== "off") {
+      // 깨어 있는 시간 안에 침묵으로 끊겼으면 다시 듣는다(시간이 다 되면 wakeTimeout이 정리)
+      if (wakeState === "listening" && !permissionDenied) setTimeout(startWakeRecognition, 250);
+      renderVoiceUI();
+      return;
+    }
     if (voiceMode && listenMode === "once") {
       // 한 번 듣기인데 인식 결과 없이 끝남(침묵) — 멈추고 안내
       endVoiceSession("말씀이 들리지 않아 멈췄어요. 마이크를 다시 눌러 주세요.");
@@ -457,6 +477,7 @@ let speakWatch = null;
 
 function speak(text) {
   if (!("speechSynthesis" in window)) return;
+  wakeOnSpeakStart(text);
   speaking = true; // onstart보다 먼저 설정해 인식 자동 재시작과의 경쟁 방지
   speechSynthesis.cancel();
   if (recognizing) { try { recog.stop(); } catch (_) {} }
@@ -477,6 +498,7 @@ function speak(text) {
     currentUtterance = null;
     speaking = false;
     if (voiceMode) setTimeout(startListening, 300); // 계속 듣기만 (한 번 듣기는 이미 끝남)
+    setTimeout(wakeOnSpeakEnd, 300); // 답변 끝소리가 인식에 섞이지 않게 잠깐 쉰다
     renderVoiceUI();
   };
   u.onend = done;
@@ -502,6 +524,16 @@ $("#voice-orb").onclick = () => {
     renderVoiceUI("이 브라우저는 음성 인식을 지원하지 않아요. Chrome을 사용해 주세요.");
     return;
   }
+  if (listenMode === "wake") {
+    if (wakeState === "off") armWake();
+    else if (wakeState === "standby") wakeUp();           // 부르지 않고 바로 말하기
+    else if (wakeState !== "arming" && wakeState !== "gesture") {
+      speechSynthesis.cancel();                            // 대화 중에 누르면 대화만 끝내고 대기로
+      speaking = false;
+      backToStandby();
+    }
+    return;
+  }
   if (voiceMode) {
     // 듣는 중에 누르면 멈춤 — 답변 음성도 끊는다
     speechSynthesis.cancel();
@@ -515,13 +547,249 @@ $("#voice-orb").onclick = () => {
 $$("#listen-mode button").forEach((b) => {
   b.onclick = () => {
     if (b.dataset.mode === listenMode) return;
+    const wasWake = listenMode === "wake";
     listenMode = b.dataset.mode;
     try { localStorage.setItem("pn-listen-mode", listenMode); } catch (_) {}
+    if (wasWake) disarmWake();
     if (voiceMode) endVoiceSession(); // 방식을 바꾸면 새로 눌러 시작
     else renderVoiceUI();
+    if (listenMode === "wake") armWake(); // 이 누름이 사용자 터치라 마이크·소리를 바로 켤 수 있다
   };
 });
+
+/* ---------------- 웨이크워드 모드 ("헤이 포토") ----------------
+   대기(standby) → 깨어남·듣는 중(listening) → 처리 중(thinking) → 말하는 중(speaking)
+   → 후속 발화 대기(listening, WAKE_LISTEN_MS) → 대기.
+   대기 중엔 기기 안의 웨이크워드 모델(wakeword.js)만 마이크를 듣고, 깨어난 뒤에만
+   Web Speech가 마이크를 넘겨받는다(두 스트림 동시 사용은 하지 않음).
+   오탐(피아노 음악 중 약 5회/시간, 2026-12-02 실측)은 "말이 없으면 소리 없이 대기 복귀"로 흡수한다.
+   설계: claudedocs/wake-word-voice-assistant-review.md §3·§6 */
+const WAKE_LISTEN_MS = 6000;   // 깨어난 뒤·답한 뒤 말을 기다리는 시간
+const WAKE_THINK_MS = 15000;   // 처리 중 상한 — 답 음성이 없는 명령도 대기로 돌아오게
+const WAKE_DISMISS = /^(그만|됐어|됐다|괜찮아|아니야|취소|없어)(해|요|해요|할게|할게요)?$/;
+let wakeState = "off";   // off | arming | gesture | standby | listening | thinking | speaking
+let wakeCaption = "";    // 테두리 아래 자막 — 들은 말·답변
+let wakeHeard = false;   // 이번에 깨어나 실제로 말을 들었는지 — 종료음은 그때만(오탐은 조용히)
+let wakeReturnTo = "listen"; // 답변이 끝나면: listen(후속 듣기) | standby(대기 중 폰 리모콘 답변)
+let wakeInterimAt = 0;
+let wakeTimer = null;
+let wakeScreenLock = null;
+let chimeCtx = null;
+
+function wakeStatusText() {
+  switch (wakeState) {
+    case "arming": return "「헤이 포토」 준비 중… (처음엔 모델 내려받기)";
+    case "gesture": return "화면을 한 번 누르면 「헤이 포토」 대기를 시작해요";
+    case "standby": return "「헤이 포토」라고 부르거나 마이크를 누르세요";
+    case "listening": return wakeCaption || "네, 말씀하세요";
+    case "thinking": return wakeCaption ? `“${wakeCaption}” 알아보는 중…` : "알아보는 중…";
+    case "speaking": return wakeCaption;
+    default: return "마이크를 누르면 「헤이 포토」 대기를 시작해요";
+  }
+}
+
+function setWakeState(s, caption) {
+  wakeState = s;
+  if (caption !== undefined) wakeCaption = caption;
+  $("#wake-edge").dataset.state = s;
+  const badge = $("#wake-badge");
+  badge.hidden = s === "off";
+  badge.dataset.state = s;
+  badge.querySelector(".wb-text").textContent = wakeStatusText();
+  renderVoiceUI();
+}
+
+async function armWake() {
+  if (wakeState !== "off" && wakeState !== "gesture") return;
+  permissionDenied = false;
+  if (!chimeCtx) { try { chimeCtx = new AudioContext(); } catch (_) {} }
+  if (chimeCtx && chimeCtx.state === "suspended") chimeCtx.resume().catch(() => {});
+  setWakeState("arming", "");
+  if (!window.PNWake) {
+    // 모듈(wakeword.js)이 아직 안 불렸다 — 불리면 이어서, 끝내 안 불리면 알린다
+    window.addEventListener("pnwake-ready", () => {
+      if (listenMode !== "wake" || wakeState !== "arming") return;
+      wakeState = "off";
+      armWake();
+    }, { once: true });
+    setTimeout(() => {
+      if (!window.PNWake && wakeState === "arming") {
+        setWakeState("off");
+        renderVoiceUI("웨이크워드 엔진을 불러오지 못했어요. 인터넷 연결을 확인하고 새로고침해 주세요.");
+      }
+    }, 20000);
+    return;
+  }
+  try {
+    await PNWake.arm({ onDetect: onWakeDetected, onError: onWakeError });
+    if (listenMode !== "wake" || wakeState !== "arming") { PNWake.disarm(); return; } // 그새 바뀜
+    acquireWakeScreenLock();
+    setWakeState("standby", "");
+  } catch (e) {
+    if (e.message === "NEED_GESTURE") {
+      // 새로고침 직후엔 터치 전까지 브라우저가 소리·마이크 처리를 막는다
+      setWakeState("gesture");
+      document.addEventListener("pointerdown", armWake, { once: true, capture: true });
+      return;
+    }
+    setWakeState("off");
+    if (e.name === "NotAllowedError") permissionDenied = true;
+    renderVoiceUI(permissionDenied ? undefined : `웨이크워드를 켜지 못했어요: ${e.message}`);
+  }
+}
+
+async function disarmWake() {
+  clearTimeout(wakeTimer);
+  document.removeEventListener("pointerdown", armWake, { capture: true });
+  setWakeState("off", "");
+  if (recognizing) { try { recog.abort(); } catch (_) {} }
+  duckSlideshow(false);
+  releaseWakeScreenLock();
+  if (window.PNWake) await PNWake.disarm();
+  renderVoiceUI();
+}
+
+// 마이크를 눌러 부르지 않고 바로 깨운다
+async function wakeUp() {
+  await PNWake.pause();
+  onWakeDetected();
+}
+
+function onWakeDetected() {
+  if (wakeState !== "standby") return;
+  wakeHeard = false;
+  duckSlideshow(true);
+  chime("wake");
+  wakeListen();
+}
+
+function wakeListen() {
+  setWakeState("listening", "");
+  wakeInterimAt = 0;
+  clearTimeout(wakeTimer);
+  wakeTimer = setTimeout(wakeTimeout, WAKE_LISTEN_MS);
+  startWakeRecognition();
+}
+
+function startWakeRecognition() {
+  if (wakeState !== "listening" || recognizing) return;
+  if (!recog) recog = initRecognition();
+  recog.continuous = false; // 한 발화씩 — 모바일 크롬의 중복 인식 버그 회피
+  try { recog.start(); } catch (_) { setTimeout(startWakeRecognition, 300); }
+}
+
+function wakeTimeout() {
+  if (wakeState !== "listening") return;
+  // 말하는 도중이면 끊지 않고 조금 더 기다린다
+  if (Date.now() - wakeInterimAt < 1500) { wakeTimer = setTimeout(wakeTimeout, 1500); return; }
+  backToStandby();
+}
+
+function onWakeUtterance(text) {
+  if (wakeState !== "listening") return;
+  wakeHeard = true;
+  clearTimeout(wakeTimer);
+  if (WAKE_DISMISS.test(text.replace(/\s/g, ""))) {
+    addMsg(text, "user");
+    backToStandby();
+    return;
+  }
+  wakeReturnTo = "listen";
+  setWakeState("thinking", text);
+  wakeTimer = setTimeout(() => { if (wakeState === "thinking") wakeListen(); }, WAKE_THINK_MS);
+  handleUtterance(text);
+}
+
+// speak()가 부른다 — 깨어 있으면 '말하는 중'으로, 대기 중(폰 리모콘 답변)이면 감지를 잠시 멈춘다
+function wakeOnSpeakStart(text) {
+  if (!["standby", "listening", "thinking", "speaking"].includes(wakeState)) return;
+  clearTimeout(wakeTimer);
+  if (wakeState === "standby") {
+    wakeReturnTo = "standby";
+    wakeHeard = false;
+    PNWake.pause(); // 자기 답변 소리에 깨지 않게
+  }
+  if (recognizing) { try { recog.abort(); } catch (_) {} }
+  setWakeState("speaking", text);
+}
+
+function wakeOnSpeakEnd() {
+  if (wakeState !== "speaking" || speaking) return;
+  if (wakeReturnTo === "standby") backToStandby();
+  else wakeListen();
+}
+
+async function backToStandby() {
+  if (wakeState === "off") return;
+  clearTimeout(wakeTimer);
+  if (recognizing) { try { recog.abort(); } catch (_) {} }
+  const talked = wakeHeard;
+  wakeHeard = false;
+  setWakeState("standby", "");
+  duckSlideshow(false);
+  if (talked) chime("end");
+  try { await PNWake.resume(); } catch (e) { onWakeError(e); }
+}
+
+// 웨이크워드 마이크·모델 오류 — 권한 거부면 끄고, 그 밖엔(마이크 끊김 등) 잠시 뒤 다시 시도
+function onWakeError(e) {
+  if (wakeState === "off") return;
+  console.warn("웨이크워드 오류", e);
+  if (e && e.name === "NotAllowedError") {
+    permissionDenied = true;
+    disarmWake();
+    return;
+  }
+  setTimeout(() => {
+    if (wakeState === "standby" && !PNWake.listening) PNWake.resume().catch(onWakeError);
+  }, 3000);
+}
+
+// 깨어 있는 동안 슬라이드쇼 동영상 소리를 줄여 말이 잘 들리게
+function duckSlideshow(on) {
+  const v = $("#ss-video");
+  if (v) v.volume = on ? 0.15 : 1;
+}
+
+// 짧은 알림음 — 깨어남(올라감) / 대화 끝(내려감). 색만으로 구분하지 않도록 소리도 쓴다.
+function chime(kind) {
+  if (!chimeCtx) return;
+  try {
+    const t0 = chimeCtx.currentTime;
+    const notes = kind === "wake" ? [660, 880] : [880, 587];
+    notes.forEach((f, i) => {
+      const o = chimeCtx.createOscillator();
+      const g = chimeCtx.createGain();
+      const s = t0 + i * 0.11;
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, s);
+      g.gain.exponentialRampToValueAtTime(0.18, s + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, s + 0.16);
+      o.connect(g).connect(chimeCtx.destination);
+      o.start(s);
+      o.stop(s + 0.18);
+    });
+  } catch (_) { /* 소리 실패는 동작과 무관 */ }
+}
+
+// 대기 중엔 화면이 꺼지면 안 된다 — 안드로이드 크롬은 화면이 꺼지면 마이크가 끊긴다
+async function acquireWakeScreenLock() {
+  try { wakeScreenLock = await navigator.wakeLock?.request("screen"); } catch (_) { wakeScreenLock = null; }
+}
+function releaseWakeScreenLock() {
+  wakeScreenLock?.release().catch(() => {});
+  wakeScreenLock = null;
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden || wakeState === "off") return;
+  acquireWakeScreenLock(); // 탭을 다녀오면 Wake Lock이 풀린다
+  if (wakeState === "standby" && window.PNWake && !PNWake.listening) {
+    PNWake.resume().catch(onWakeError);
+  }
+});
+
 renderVoiceUI();
+if (listenMode === "wake") armWake(); // 새로고침 뒤에도 대기 — 터치가 필요하면 안내한다
 
 $("#chat-form").onsubmit = (e) => {
   e.preventDefault();

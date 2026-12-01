@@ -10,7 +10,11 @@
 #      (대시보드에서 사용량 확인).
 #   2) brew install livekit-cli && lk cloud auth
 #   3) 이 스크립트가 작업 폴더에서 `lk app env -w`로 자격 증명을 받는다.
-# 시간: M4 Pro 기준 음성 생성 약 22분 + 학습 약 37분. 첫 실행은 소음·잔향 자료 약 4GB를 받는다.
+# 시간: 도구 문서는 M4 Pro 기준 음성 생성 약 22분 + 학습 약 37분이라 하지만, 2026-12 실측은
+#   음성 생성 26시간(LiveKit TTS 시간 초과가 잦음) + 학습 4.5시간(Hugging Face에서 음성을 받아 가며 학습).
+#   음성은 저장돼 다시 돌리면 학습만 한다. 첫 실행은 소음·잔향 자료 약 4GB를 받는다.
+# 전원: 충전기를 꽂고 `caffeinate -dims bash scripts/train-wakeword.sh`로 돌린다 —
+#   배터리로 잠들면 GPU 작업이 멈춘 채 깨어나지 않고, 학습은 중간부터 이어 할 수 없다.
 #
 # 작업 폴더(기본 ~/.cache/photonest-wakeword)는 저장소 밖이다 — 4GB 캐시가 git에 섞이지 않게.
 set -euo pipefail

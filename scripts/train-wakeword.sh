@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # "헤이 포토" 웨이크워드 모델 학습 — 맥(Apple silicon)에서 실행한다. 태블릿 아님.
 #
-#   bash scripts/train-wakeword.sh            # 학습 + 평가 → data/wakeword/hey_photo.onnx
+#   bash scripts/train-wakeword.sh            # 학습 → data/wakeword/hey_photo.onnx (평가는 WAKEWORD_EVAL=1)
 #
 # 도구: LiveKit WakeWord (Apache-2.0). 학습 음성은 LiveKit Cloud TTS가 만든다(녹음 불필요).
 # 준비(한 번만):
@@ -44,15 +44,40 @@ command -v livekit-wakeword >/dev/null 2>&1 \
 neg_args=()
 for n in "${HARD_NEGATIVES[@]}"; do neg_args+=(--hard-negative "$n"); done
 
-livekit-wakeword setup --wakeword "$PHRASE" --language ko --eval "${neg_args[@]}"
-livekit-wakeword train --wakeword "$PHRASE" --type standard
-livekit-wakeword eval --wakeword "$PHRASE" | tee eval.txt
+# 평가 세트(--eval)는 끈다(기본). 실제 평가는 태블릿 실측(/wakeword-poc.html)으로 한다.
+# 도구는 평가를 안 해도 평가용 소음·음성 자료까지 전부 받는데, 그중 ESC-50·GTZAN은
+# Hugging Face 로그인과 이용 동의가 필요해 setup이 401로 멈춘다(2026-11 livekit-wakeword).
+# 그래서 평가를 끌 때는 학습에 쓰는 자료 4개만 쓰도록 bench의 `sources` 설정을 넘긴다
+# (CLI 옵션이 없어 도구의 python으로 generate를 감싼다).
+#   평가까지 하려면: 두 자료에 HF에서 동의 → HF_TOKEN=... WAKEWORD_EVAL=1 bash scripts/train-wakeword.sh
+TRAIN_SOURCES='["musan_noise","dns_noise","mit_rir","librispeech"]'
+if [ "${WAKEWORD_EVAL:-0}" = 1 ]; then
+  livekit-wakeword setup --wakeword "$PHRASE" --language ko --eval "${neg_args[@]}"
+else
+  TOOL_PY="$(uv tool dir)/livekit-wakeword/bin/python"
+  TRAIN_SOURCES="$TRAIN_SOURCES" "$TOOL_PY" - setup --wakeword "$PHRASE" --language ko "${neg_args[@]}" <<'PY'
+import os, sys
+import livekit_wakeword_bench as bench
+from livekit.wakeword._cli import main
 
-# 결과 파일은 문구 이름으로 나온다(예: 헤이_포토.onnx) — 가장 최근 것을 고른다
-model="$(ls -t ./*.onnx 2>/dev/null | head -1 || true)"
+_generate = bench.generate
+def generate(*a, **knobs):
+    knobs.setdefault("sources", os.environ["TRAIN_SOURCES"])  # YAML로 읽히는 JSON 목록
+    return _generate(*a, **knobs)
+bench.generate = generate  # pipeline이 호출 시점에 `from livekit_wakeword_bench import generate`
+sys.argv[0] = "livekit-wakeword"
+sys.exit(main())
+PY
+fi
+livekit-wakeword train --wakeword "$PHRASE" --type standard --out "$WORK/out"
+model="$(ls -t "$WORK"/out/*.onnx 2>/dev/null | head -1 || true)"
+if [ -n "$model" ] && [ "${WAKEWORD_EVAL:-0}" = 1 ]; then
+  livekit-wakeword eval --wakeword "$PHRASE" --model "$model" | tee eval.txt
+fi
+
 [ -n "$model" ] || { echo "학습 결과 .onnx를 못 찾음 ($WORK)" >&2; exit 1; }
 mkdir -p "$ROOT/data/wakeword"
 cp "$model" "$ROOT/data/wakeword/$OUT_NAME"
 echo
-echo "완료: $ROOT/data/wakeword/$OUT_NAME  (평가: $WORK/eval.txt)"
+echo "완료: $ROOT/data/wakeword/$OUT_NAME"
 echo "태블릿으로 복사: scp -P 8022 \"$ROOT/data/wakeword/$OUT_NAME\" <태블릿IP>:~/photonestai/potonestai/data/wakeword/"

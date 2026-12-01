@@ -570,7 +570,9 @@ const WAKE_DISMISS = /^(그만|됐어|됐다|괜찮아|아니야|취소|없어)(
 let wakeState = "off";   // off | arming | gesture | standby | listening | thinking | speaking
 let wakeCaption = "";    // 테두리 아래 자막 — 들은 말·답변
 let wakeHeard = false;   // 이번에 깨어나 실제로 말을 들었는지 — 종료음은 그때만(오탐은 조용히)
-let wakeReturnTo = "listen"; // 답변이 끝나면: listen(후속 듣기) | standby(대기 중 폰 리모콘 답변)
+let wakeReturnTo = "listen"; // 말이 끝나면: listen(후속 듣기) | standby(대기 중 폰 리모콘 답변) | thinking(확인 음성 뒤 결과 대기)
+let wakeNextReturn = null;   // 다음 speak()의 wakeReturnTo를 미리 정한다 — 인사·확인 음성용
+let wakeLastText = "";       // 처리 중인 사용자 발화 — 확인 음성 뒤 자막을 되돌릴 때
 let wakeInterimAt = 0;
 let wakeTimer = null;
 let wakeScreenLock = null;
@@ -660,7 +662,18 @@ function onWakeDetected() {
   wakeHeard = false;
   duckSlideshow(true);
   chime("wake");
-  wakeListen();
+  if (!("speechSynthesis" in window)) { wakeListen(); return; }
+  // 목소리로 대답한 뒤 듣기 시작 — 인사가 인식에 섞이지 않게 말이 끝난 다음에 마이크를 연다
+  wakeNextReturn = "listen";
+  speak("네, 말씀하세요.");
+}
+
+// 명령을 받았다는 짧은 확인 — 결과 음성이 오면 끊기고 그 답으로 바뀐다
+function wakeAckText(text) {
+  const t = text.replace(/\s/g, "");
+  if (/(만들|추가|넣어|저장|지워|삭제|빼|옮겨|바꿔|정리|켜|꺼|시작|멈춰)/.test(t)) return "네, 진행할게요.";
+  if (/(찾|보여|검색|골라|모아)/.test(t)) return "네, 찾아볼게요.";
+  return "네, 알아볼게요.";
 }
 
 function wakeListen() {
@@ -694,20 +707,32 @@ function onWakeUtterance(text) {
     backToStandby();
     return;
   }
-  wakeReturnTo = "listen";
+  wakeLastText = text;
   setWakeState("thinking", text);
   wakeTimer = setTimeout(() => { if (wakeState === "thinking") wakeListen(); }, WAKE_THINK_MS);
   handleUtterance(text);
+  // 화면 명령은 대개 바로 답한다("슬라이드쇼를 시작할게요"). 잠깐 기다려도 답이 없으면
+  // (AI 검색·서버 작업) 받았다고 짧게 말해 둔다.
+  setTimeout(() => {
+    if (wakeState !== "thinking" || speaking || wakeLastText !== text) return;
+    wakeNextReturn = "thinking";
+    speak(wakeAckText(text));
+  }, 350);
 }
 
 // speak()가 부른다 — 깨어 있으면 '말하는 중'으로, 대기 중(폰 리모콘 답변)이면 감지를 잠시 멈춘다
 function wakeOnSpeakStart(text) {
-  if (!["standby", "listening", "thinking", "speaking"].includes(wakeState)) return;
+  if (!["standby", "listening", "thinking", "speaking"].includes(wakeState)) { wakeNextReturn = null; return; }
   clearTimeout(wakeTimer);
-  if (wakeState === "standby") {
+  if (wakeNextReturn) {
+    wakeReturnTo = wakeNextReturn; // 인사·확인 음성
+    wakeNextReturn = null;
+  } else if (wakeState === "standby") {
     wakeReturnTo = "standby";
     wakeHeard = false;
     PNWake.pause(); // 자기 답변 소리에 깨지 않게
+  } else {
+    wakeReturnTo = "listen"; // 명령의 결과 답변 — 끝나면 후속 말을 듣는다
   }
   if (recognizing) { try { recog.abort(); } catch (_) {} }
   setWakeState("speaking", text);
@@ -716,7 +741,11 @@ function wakeOnSpeakStart(text) {
 function wakeOnSpeakEnd() {
   if (wakeState !== "speaking" || speaking) return;
   if (wakeReturnTo === "standby") backToStandby();
-  else wakeListen();
+  else if (wakeReturnTo === "thinking") {
+    // 확인 음성은 끝났고 결과는 아직 — 처리 중으로 돌아가 기다린다(상한 뒤엔 후속 듣기)
+    setWakeState("thinking", wakeLastText);
+    wakeTimer = setTimeout(() => { if (wakeState === "thinking") wakeListen(); }, WAKE_THINK_MS);
+  } else wakeListen();
 }
 
 async function backToStandby() {

@@ -479,7 +479,8 @@ function speak(text) {
   if (!("speechSynthesis" in window)) return;
   wakeOnSpeakStart(text);
   speaking = true; // onstart보다 먼저 설정해 인식 자동 재시작과의 경쟁 방지
-  speechSynthesis.cancel();
+  // 말하는 게 있을 때만 끊는다 — 안드로이드 크롬은 빈 상태의 cancel() 직후 speak()를 버리기도 한다
+  if (speechSynthesis.speaking || speechSynthesis.pending) speechSynthesis.cancel();
   if (recognizing) { try { recog.stop(); } catch (_) {} }
   const u = new SpeechSynthesisUtterance(text);
   currentUtterance = u;
@@ -487,12 +488,31 @@ function speak(text) {
   const ko = speechSynthesis.getVoices().find((v) => v.lang.startsWith("ko"));
   if (ko) u.voice = ko;
   u.rate = 1.05;
-  u.onstart = () => renderVoiceUI();
+  // 웨이크워드 모드에선 발화마다 시작·끝·오류를 서버에 남긴다(태블릿 콘솔을 볼 수 없어서)
+  const diag = listenMode === "wake" ? {
+    kind: "tts", text, state: wakeState, voice: ko ? ko.name : null,
+    voices: speechSynthesis.getVoices().length,
+    activated: navigator.userActivation ? navigator.userActivation.hasBeenActive : null,
+  } : null;
+  let began = false;
+  u.onstart = () => {
+    began = true;
+    if (diag) diag.start_ms = Date.now() - started;
+    renderVoiceUI();
+  };
   let finished = false;
-  const done = () => {
+  const done = (how) => {
     // 취소된 이전 발화의 늦은 onend가 지금 발화의 상태를 끄지 않게
     if (finished || currentUtterance !== u) return;
     finished = true;
+    if (diag) {
+      diag.end_ms = Date.now() - started;
+      diag.ended_by = how;
+      fetch("/api/wakeword/poc-result", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ result: diag }),
+      }).catch(() => {});
+    }
     clearInterval(speakWatch);
     speakWatch = null;
     currentUtterance = null;
@@ -501,17 +521,20 @@ function speak(text) {
     setTimeout(wakeOnSpeakEnd, 300); // 답변 끝소리가 인식에 섞이지 않게 잠깐 쉰다
     renderVoiceUI();
   };
-  u.onend = done;
-  u.onerror = done;
+  u.onend = () => done("end");
+  u.onerror = (e) => { if (diag) diag.error = e.error; done("error"); };
   // 감시: onend가 끝내 안 와도 엔진이 말하기를 마쳤으면(말하는 중도, 대기도 아님)
   // 끝난 것으로 본다. 엔진이 멈춰 버린 경우를 위해 문장 길이에 비례한 상한도 둔다.
+  // 아직 말을 시작하지 않았으면 5초까지 기다린다 — 안드로이드는 첫 발화 준비가 느린데,
+  // 그새 끝난 것으로 보고 음성 인식을 켜면 막 나오려던 음성이 끊긴다.
   const started = Date.now();
-  const maxMs = 4000 + text.length * 180;
+  const maxMs = 5000 + text.length * 180;
   clearInterval(speakWatch);
   speakWatch = setInterval(() => {
     const elapsed = Date.now() - started;
     const idle = !speechSynthesis.speaking && !speechSynthesis.pending;
-    if ((idle && elapsed > 1500) || elapsed > maxMs) done();
+    if (idle && elapsed > (began ? 1500 : 5000)) done("watch-idle");
+    else if (elapsed > maxMs) done("watch-max");
   }, 500);
   renderVoiceUI();
   speechSynthesis.speak(u);
@@ -573,6 +596,8 @@ let wakeHeard = false;   // 이번에 깨어나 실제로 말을 들었는지 �
 let wakeReturnTo = "listen"; // 말이 끝나면: listen(후속 듣기) | standby(대기 중 폰 리모콘 답변) | thinking(확인 음성 뒤 결과 대기)
 let wakeNextReturn = null;   // 다음 speak()의 wakeReturnTo를 미리 정한다 — 인사·확인 음성용
 let wakeLastText = "";       // 처리 중인 사용자 발화 — 확인 음성 뒤 자막을 되돌릴 때
+let wakeGreetToken = 0;      // 인사 대기 중에 대기 복귀·끄기가 일어나면 인사를 건너뛴다
+const WAKE_GREET_DELAY_MS = 600; // 마이크를 놓은 뒤 인사까지 — 안드로이드 오디오 모드 전환 시간
 let wakeInterimAt = 0;
 let wakeTimer = null;
 let wakeScreenLock = null;
@@ -663,9 +688,16 @@ function onWakeDetected() {
   duckSlideshow(true);
   chime("wake");
   if (!("speechSynthesis" in window)) { wakeListen(); return; }
-  // 목소리로 대답한 뒤 듣기 시작 — 인사가 인식에 섞이지 않게 말이 끝난 다음에 마이크를 연다
-  wakeNextReturn = "listen";
-  speak("네, 말씀하세요.");
+  // 목소리로 대답한 뒤 듣기 시작 — 인사가 인식에 섞이지 않게 말이 끝난 다음에 마이크를 연다.
+  // 안드로이드는 마이크를 쓰는 동안 오디오를 통화 모드로 돌린다. 웨이크워드 마이크를 막 놓은
+  // 직후에 말하면 전환 중이라 소리가 안 날 수 있어, 알림음이 나는 동안 잠깐 기다렸다 말한다.
+  setWakeState("speaking", "네, 말씀하세요.");
+  const token = ++wakeGreetToken;
+  setTimeout(() => {
+    if (token !== wakeGreetToken || wakeState !== "speaking" || speaking) return; // 그새 취소됨
+    wakeNextReturn = "listen";
+    speak("네, 말씀하세요.");
+  }, WAKE_GREET_DELAY_MS);
 }
 
 // 명령을 받았다는 짧은 확인 — 결과 음성이 오면 끊기고 그 답으로 바뀐다

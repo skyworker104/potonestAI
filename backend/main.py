@@ -11,8 +11,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (appdist, cleanup, db, immich, indexer, llm, playback, query_frame, remote,
-               search, storage, takeout, upload, wakeword)
+from . import (appdist, cleanup, commands, db, immich, indexer, llm, playback, query_frame,
+               remote, search, storage, takeout, upload, wakeword)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -45,6 +45,9 @@ class ChatRequest(BaseModel):
     history: Optional[List[ChatTurn]] = None
     session_id: Optional[str] = None  # 대화 세션(브라우저 탭) — 직전 검색 상태를 나눈다
     selected_ids: Optional[List[str]] = None  # 검색 결과에서 골라 둔 사진 — "이 사진들"이 가리킨다
+    # 지금 화면 — 음성 명령 분류(commands.route)가 참고한다
+    # {view, album(열린 앨범 이름), lightbox, slideshow, count}
+    screen: Optional[dict] = None
 
 
 class AlbumCreate(BaseModel):
@@ -706,6 +709,12 @@ def chat(req: ChatRequest):
     album_req = llm.detect_album_request(message)
     if album_req:
         return _album_from_results(req, album_req, ls)
+
+    # 화면 조작 명령 — 브라우저 규칙이 못 잡은 '동작 같은 말'은 AI가 검색·동작·되묻기를 고른다.
+    # 검색이면 None이 돌아와 아래 검색 흐름을 그대로 탄다.
+    routed = commands.route(message, screen=req.screen, history=history)
+    if routed:
+        return routed
 
     # -2) "아니 ~ / 그거 말고 ~" — 직전 결과를 부정하며 새로 요청. 부정어만 떼고
     #     새 검색으로 처리하고, 직전 검색에 쓴 스킬은 틀린 것으로 기록한다.

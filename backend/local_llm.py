@@ -160,8 +160,8 @@ def _try_load(s):
             return None
 
 
-def _extract_json(text):
-    """텍스트에서 'intent' 키를 가진 JSON 객체를 찾는다.
+def _extract_json(text, required="intent"):
+    """텍스트에서 required 키를 가진 JSON 객체를 찾는다.
 
     reasoning 모델은 사고 과정에 예시 JSON을 여러 개 쓰므로, 균형 잡힌
     중괄호 블록들을 뒤에서부터(=최종 답) 검사해 첫 유효 객체를 반환한다.
@@ -179,7 +179,7 @@ def _extract_json(text):
                 blocks.append(text[start:i + 1])
     for block in reversed(blocks):  # 마지막(최종 답) 우선
         obj = _try_load(block)
-        if isinstance(obj, dict) and "intent" in obj:
+        if isinstance(obj, dict) and required in obj:
             return obj
     # 폴백: 전체에서 가장 바깥 매칭
     m = re.search(r"\{.*\}", text, re.DOTALL)
@@ -206,7 +206,16 @@ def parse(message, history=None, today=None, base=None, model=None, key=None,
     for turn in (history or [])[-6:]:  # 최근 3턴(user+assistant)만
         messages.append(turn)
     messages.append({"role": "user", "content": message})
+    return chat_json(messages, base=base, model=model, key=key,
+                     extra_headers=extra_headers, required="intent")
 
+
+def chat_json(messages, *, base, model, key=None, extra_headers=None, required,
+              timeout=_TIMEOUT):
+    """OpenAI 호환 서버에 대화를 보내고 required 키를 가진 JSON 객체를 돌려준다. 실패 시 None.
+
+    검색 해석(parse)과 음성 명령 분류(commands.route)가 함께 쓴다.
+    """
     # reasoning(사고형) 모델은 생각에 토큰을 쓰므로 넉넉히 (일반 모델은 일찍 멈춤)
     payload = {
         "model": model, "messages": messages,
@@ -216,15 +225,16 @@ def parse(message, history=None, today=None, base=None, model=None, key=None,
     if _supports_json_format["v"]:
         payload["response_format"] = {"type": "json_object"}
 
+    url = f"{base}/chat/completions"
     try:
-        d = _http_json(f"{base}/chat/completions", payload, key=key, extra_headers=extra_headers)
+        d = _http_json(url, payload, timeout=timeout, key=key, extra_headers=extra_headers)
     except urllib.error.HTTPError as e:
         if e.code == 400 and "response_format" in payload:
             # 이 서버는 json_object 미지원 → 비활성화하고 1회 재시도
             _supports_json_format["v"] = False
             payload.pop("response_format", None)
             try:
-                d = _http_json(f"{base}/chat/completions", payload, key=key,
+                d = _http_json(url, payload, timeout=timeout, key=key,
                                extra_headers=extra_headers)
             except Exception:
                 return None
@@ -237,7 +247,7 @@ def parse(message, history=None, today=None, base=None, model=None, key=None,
     # 일반 모델은 content에, reasoning 모델은 사고 후 content에 답을 둔다.
     # content가 비면(사고 도중 잘림 등) reasoning_content에서도 JSON을 찾는다.
     for field in ("content", "reasoning_content", "reasoning"):
-        result = _extract_json(msg.get(field) or "")
-        if result and "intent" in result:
+        result = _extract_json(msg.get(field) or "", required)
+        if result and required in result:
             return result
     return None

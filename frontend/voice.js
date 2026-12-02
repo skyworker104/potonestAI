@@ -51,8 +51,23 @@ async function sendToAI(message) {
       session_id: SESSION_ID,
       // 검색 결과에서 골라 둔 사진 — "이 사진들 앨범으로 만들어줘"가 그것만 넣는다
       selected_ids: state.view === "search" ? [...state.selection] : [],
+      // 지금 화면 — 서버가 '동작 같은 말'을 검색/동작/되묻기로 가를 때 참고한다
+      screen: currentScreen(),
     });
     thinking.remove();
+    // 서버 AI가 화면 조작으로 판단 — 이름 붙은 동작을 실행한다(실행이 직접 답한다)
+    if (data.intent === "action") {
+      const m = addMsg(data.reply || "알겠어요.", "ai");
+      const b = document.createElement("span");
+      b.className = "engine-badge";
+      b.textContent = "🧭 동작";
+      m.appendChild(b);
+      chatHistory.push({ role: "user", content: message });
+      chatHistory.push({ role: "assistant", content: `(동작: ${data.action})` });
+      runCommand(data.action, data.params || {});
+      if (data.reply) speak(data.reply); // 예: 인물을 못 찾아 목록을 연 경우의 안내
+      return;
+    }
     const aiMsg = addMsg(data.reply, "ai");
     // 검색을 어떻게 해석했는지 (날짜·장소·내용·뺀 말) — 화면에만, 음성으로는 안 읽는다
     if ((data.explanation || []).length) {
@@ -166,48 +181,46 @@ const ORDINALS = {
 function tryUICommand(text) {
   const t = text.replace(/\s/g, "");
 
+  // 분명한 말만 여기서 바로 처리한다(빠른 길). 확신이 없으면 false — 서버로 가서
+  // AI가 검색·동작·되묻기를 고른다(backend/commands.py). 넓은 규칙은 검색을 가로챈다:
+  // "북한산 앨범 열어줘"가 앨범 목록으로, "모든 바다 사진 보여줘"가 전체 사진으로 새던 것.
+  // 실행은 commands.js runCommand 하나로 모았다.
+
   // --- 도움말 ---
-  if (/^(도움말|도움|help|뭐할수있|어떻게|사용법|예시)/.test(t)) {
-    showHelp();
-    speak("이렇게 찾을 수 있어요. 예시를 보여드릴게요.");
-    return true;
-  }
+  if (/^(도움말|도움|help|뭐할수있|어떻게|사용법|예시)/.test(t)) return runCommand("help");
 
   // --- 슬라이드쇼 ---
   // 중지어에 "종료/끝/스톱"류 포함 — "슬라이드쇼 종료"가 시작으로 오인되던 버그
   const SS_STOP = /(멈춰|멈춤|중지|중단|꺼|끄|정지|그만|종료|끝내|끝|스톱|스탑|나가)/;
   if (/(슬라이드쇼|슬라이드)/.test(t)) {
-    if (SS_STOP.test(t)) { stopSlideshow(); speak("슬라이드쇼를 멈췄어요."); }
-    else { startSlideshow(Math.max(lbIndex, 0)); speak("슬라이드쇼를 시작할게요."); }
-    return true;
+    return runCommand("slideshow", { op: SS_STOP.test(t) ? "stop" : "start" });
   }
   if (!$("#slideshow").hidden && (SS_STOP.test(t) || /닫아/.test(t))) {
-    stopSlideshow(); speak("슬라이드쇼를 멈췄어요."); return true;
+    return runCommand("slideshow", { op: "stop" });
   }
 
   // --- 라이트박스 제어 ---
-  if (/(닫아|닫기|취소)/.test(t) && lbIndex >= 0) {
-    closeLightbox(); speak("닫았어요."); return true;
+  if (lbIndex >= 0) {
+    if (/(닫아|닫기|취소)/.test(t)) return runCommand("photo_nav", { op: "close" });
+    if (/(다음)/.test(t)) return runCommand("photo_nav", { op: "next" });
+    if (/(이전|전사진|앞사진)/.test(t)) return runCommand("photo_nav", { op: "prev" });
   }
-  if (/(다음)/.test(t) && lbIndex >= 0) { nextPhoto(); speak("다음 사진이에요."); return true; }
-  if (/(이전|전사진|앞사진)/.test(t) && lbIndex >= 0) { prevPhoto(); speak("이전 사진이에요."); return true; }
 
   // --- 즐겨찾기 ---
   if (/즐겨찾기/.test(t)) {
-    if (/(추가|해줘|등록)/.test(t) && lbIndex >= 0) {
-      toggleFavoriteCurrent().then((on) =>
-        speak(on ? "즐겨찾기에 추가했어요." : "즐겨찾기에서 해제했어요."));
-      return true;
+    if (/(추가|해줘|등록)/.test(t) && lbIndex >= 0) return runCommand("favorite");
+    // "즐겨찾기한 강아지 사진 보여줘"는 검색 — 즐겨찾기 화면 자체를 말할 때만
+    if (/^즐겨찾기(목록|화면)?(을|를|좀)?(보여|열어|띄워)/.test(t)) {
+      return runCommand("open_view", { view: "favorites" });
     }
-    if (/(보여|열어|목록)/.test(t)) { switchView("favorites"); speak("즐겨찾기를 보여드릴게요."); return true; }
   }
 
-  // --- 삭제/휴지통 ---
+  // --- 삭제/휴지통 --- 되돌리기 어려운 동작은 AI에 맡기지 않고 분명한 말만 받는다
   if (lbIndex >= 0 && /(삭제|지워|휴지통에|버려)/.test(t)) {
     trashCurrent().then((ok) => speak(ok ? "휴지통으로 옮겼어요." : "삭제하지 못했어요. 잠시 후 다시 해 주세요."));
     return true;
   }
-  if (/휴지통.*(보여|열어)/.test(t)) { switchView("trash"); speak("휴지통이에요."); return true; }
+  if (/^휴지통.*(보여|열어)/.test(t)) return runCommand("open_view", { view: "trash" });
 
   // --- 앨범 ---
   // "이 사진들 앨범 만들어줘"처럼 찾은 사진을 가리키면 서버가 그 사진으로 만든다
@@ -215,28 +228,12 @@ function tryUICommand(text) {
   const mkAlbum = text.match(/(.+?)\s*(이라는|라는)?\s*앨범\s*(을|를)?\s*만들/);
   if (mkAlbum && !RESULT_REF.test(t)) {
     const name = mkAlbum[1].replace(/['"“”]/g, "").trim();
-    if (name) {
-      api.post("/api/albums", { name }).then(() => {
-        speak(`'${name}' 앨범을 만들었어요.`);
-        if (state.view === "albums") switchView("albums");
-      });
-      return true;
-    }
+    if (name) return runCommand("create_album", { name });
   }
   const addAlbum = text.match(/(.+?)\s*앨범에\s*(넣어|추가|저장)/);
   if (addAlbum && lbIndex >= 0 && !/(들|전부|모두)/.test(t)) {
     const name = addAlbum[1].replace(/(이\s*사진\s*)/, "").trim();
-    api.get("/api/albums").then(({ albums }) => {
-      const found = albums.find((a) => a.name.includes(name));
-      const it = currentLbItem();
-      if (found && it) {
-        api.post(`/api/albums/${found.id}/items`, { media_ids: [it.id] })
-          .then(() => speak(`'${found.name}' 앨범에 추가했어요.`));
-      } else {
-        speak(`'${name}' 앨범을 찾지 못했어요. 먼저 앨범을 만들어 주세요.`);
-      }
-    });
-    return true;
+    return runCommand("add_to_album", { name });
   }
   // 이름으로 앨범 열기 — "북한산 앨범 열어줘", "'가족'이라는 앨범 보여줘".
   // 아래의 '앨범 목록' 규칙이 이것까지 삼켜 목록만 열던 문제(2026-12-02 태블릿 사용)
@@ -244,19 +241,21 @@ function tryUICommand(text) {
   if (openAlbum) {
     const name = openAlbum[1].replace(/['"“”‘’]/g, "").trim();
     if (name && !/^(전체|모든|모두|내|우리|그|이|저|무슨|어떤)$/.test(name)) {
-      openAlbumByName(name);
-      return true;
+      return runCommand("open_album", { name });
     }
   }
-  if (/앨범.*(보여|열어|목록)/.test(t)) { switchView("albums"); speak("앨범 목록이에요."); return true; }
+  // 앨범 목록 — "앨범 열어줘", "내 앨범 보여줘", "앨범 목록". 앨범 안에서 찾는 말은 검색
+  if (/^(내|우리|전체|모든)?앨범(목록|화면)?(을|를|좀)?(보여|열어|띄워|목록)/.test(t)) {
+    return runCommand("open_view", { view: "albums" });
+  }
 
   // --- 상세정보/위치/지도 ---
-  if (lbIndex >= 0 && /(정보|상세)/.test(t)) {
-    setLbInfo(!/(닫|꺼|숨)/.test(t));
-    speak(lbInfoVisible ? "상세 정보를 보여드릴게요." : "정보를 닫았어요.");
-    return true;
+  if (lbIndex >= 0 && /(정보|상세)/.test(t)) return runCommand("photo_info", { show: !/(닫|꺼|숨)/.test(t) });
+  // 저장소·백업 화면 — 아래 위치 규칙의 '장소'가 '저장소'에 걸려 지도로 가던 문제
+  if (/^(저장소|백업)(화면|상태)?(을|를|좀)?(보여|열어|띄워)/.test(t)) {
+    return runCommand("open_view", { view: "storage" });
   }
-  if (/(어디서찍|위치|장소).*(알려|보여|찍)/.test(t) || /(지도)/.test(t)) {
+  if (/(어디서찍|위치|(?<!저)장소).*(알려|보여|찍)/.test(t) || /(지도)/.test(t)) {
     if (lbIndex >= 0) {
       const it = currentLbItem();
       setLbInfo(true);
@@ -265,44 +264,32 @@ function tryUICommand(text) {
         : "이 사진에는 위치 정보가 없어요.");
       return true;
     }
-    switchView("map");
-    speak("전체 사진을 지도에서 보여드릴게요.");
-    return true;
+    return runCommand("open_view", { view: "map" });
   }
 
-  // --- 인물 ---
-  if (/(인물|사람|얼굴).*(보여|목록|분류|모아)/.test(t)) {
-    switchView("people");
-    speak("인물별로 모아 보여드릴게요. 이름을 붙이면 음성으로도 찾을 수 있어요.");
-    return true;
-  }
+  // --- 인물 --- "사람 많은 사진 보여줘"는 검색이라 '인물/얼굴'로 시작할 때만
+  if (/^(인물|얼굴).*(보여|목록|분류|모아)/.test(t)) return runCommand("open_view", { view: "people" });
 
   // --- 폰 연결 ---
-  if (/(폰|핸드폰|휴대폰|업로드).*(연결|올리|백업|전송)/.test(t)) {
-    switchView("phone");
-    speak("폰 연결 화면이에요. QR 코드를 폰으로 찍으면 업로드 페이지가 열려요.");
-    return true;
-  }
+  if (/(폰|핸드폰|휴대폰|업로드).*(연결|올리|백업|전송)/.test(t)) return runCommand("open_view", { view: "phone" });
 
   // --- 중복 ---
   if (/중복.*(모두|전부|다)?.*(지워|삭제|없애|치워)/.test(t)) {
     cleanAllDuplicates();
     return true;
   }
-  if (/중복.*(보여|정리|찾아)/.test(t)) { switchView("duplicates"); speak("중복 사진을 확인해 볼게요."); return true; }
-  if (/(전체|모든|모두).*(사진|보여)/.test(t) || /^사진(보여줘|탭)?$/.test(t)) {
-    closeLightbox(); switchView("photos"); speak("전체 사진이에요."); return true;
+  if (/중복.*(보여|정리|찾아)/.test(t)) return runCommand("open_view", { view: "duplicates" });
+  // 전체 사진 — "모든 바다 사진 보여줘"는 검색이라 그 말뿐일 때만
+  if (/^(전체|모든|모두)사진(을|를|좀)?(다)?(보여|열어|띄워)?(줘|주세요)?$/.test(t)
+      || /^사진(보여줘|탭)?$/.test(t)) {
+    return runCommand("open_view", { view: "photos" });
   }
 
   // --- "N번째 사진 보여줘" ---
   const m = t.match(/(첫|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|\d+)\s*번(째)?/);
   if (m && /(보여|열어|크게|선택)/.test(t)) {
     const n = ORDINALS[m[1]] || parseInt(m[1], 10);
-    if (n >= 1 && n <= state.currentItems.length) {
-      openLightbox(n - 1);
-      speak(`${n}번째 사진이에요.`);
-      return true;
-    }
+    if (n >= 1 && n <= state.currentItems.length) return runCommand("open_photo", { n });
   }
   return false;
 }

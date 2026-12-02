@@ -238,6 +238,16 @@ function tryUICommand(text) {
     });
     return true;
   }
+  // 이름으로 앨범 열기 — "북한산 앨범 열어줘", "'가족'이라는 앨범 보여줘".
+  // 아래의 '앨범 목록' 규칙이 이것까지 삼켜 목록만 열던 문제(2026-12-02 태블릿 사용)
+  const openAlbum = text.match(/^(.+?)\s*(?:이라는|라는)?\s*앨범\s*(?:을|를|좀)?\s*(?:열어|보여|띄워|들어가)/);
+  if (openAlbum) {
+    const name = openAlbum[1].replace(/['"“”‘’]/g, "").trim();
+    if (name && !/^(전체|모든|모두|내|우리|그|이|저|무슨|어떤)$/.test(name)) {
+      openAlbumByName(name);
+      return true;
+    }
+  }
   if (/앨범.*(보여|열어|목록)/.test(t)) { switchView("albums"); speak("앨범 목록이에요."); return true; }
 
   // --- 상세정보/위치/지도 ---
@@ -295,6 +305,47 @@ function tryUICommand(text) {
     }
   }
   return false;
+}
+
+/* 말한 이름으로 앨범을 찾아 연다. 공백과 끝의 '에서/의'는 무시하고(음성 인식이 띄어쓰기를
+   제멋대로 넣는다), 정확히 같으면 우선, 아니면 서로 포함하는 이름을 고른다. */
+async function openAlbumByName(name) {
+  let albums;
+  try {
+    ({ albums } = await api.get("/api/albums"));
+  } catch (_) {
+    speak("앨범 목록을 불러오지 못했어요. 잠시 후 다시 해 주세요.");
+    return;
+  }
+  const norm = (s) => s.replace(/\s/g, "").toLowerCase();
+  const strip = (s) => s.replace(/(에서의|에서|의)$/, "");
+  const want = norm(name);
+  const wantCore = strip(want);
+  const scored = albums.map((a) => {
+    const have = norm(a.name);
+    let score = 0;
+    if (have === want) score = 3;
+    else if (strip(have) === wantCore) score = 2;
+    else if (wantCore.length >= 2 && (have.includes(wantCore) || wantCore.includes(strip(have)))) score = 1;
+    return { a, score };
+  }).filter((x) => x.score > 0).sort((x, y) => y.score - x.score);
+
+  if (!scored.length) {
+    switchView("albums");
+    speak(`'${name}' 앨범을 찾지 못했어요. 앨범 목록을 보여드릴게요.`);
+    return;
+  }
+  const best = scored.filter((x) => x.score === scored[0].score);
+  if (best.length > 1) {
+    switchView("albums");
+    const names = best.slice(0, 3).map((x) => `'${x.a.name}'`).join(", ");
+    speak(`${names} 중 어느 앨범을 열까요? 이름을 조금 더 정확히 말씀해 주세요.`);
+    return;
+  }
+  const album = best[0].a;
+  if (lbIndex >= 0) closeLightbox();
+  switchView("albumDetail", { albumId: album.id });
+  speak(`'${album.name}' 앨범을 열었어요.`);
 }
 
 /* from: "phone"이면 폰 리모콘에서 온 발화 — 처리 경로는 마이크와 완전히 같고

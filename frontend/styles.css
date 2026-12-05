@@ -740,15 +740,17 @@ body:has(#slideshow:not([hidden])) #wake-badge[data-state="standby"] { opacity: 
   background: linear-gradient(transparent, rgba(0, 0, 0, .65)); color: #fff;
   text-shadow: 0 1px 6px rgba(0, 0, 0, .6); transition: opacity 1s ease, transform 2s ease;
 }
-.dash-time { font-size: 96px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
-.dash-date { font-size: 26px; margin-top: 8px; }
-.dash-reason { font-size: 18px; margin-top: 10px; opacity: .85; min-height: 1.4em; }
-.dash-right { text-align: right; }
+/* 시계는 멀리서도 보이게 크게(태블릿 사용 후 요청, 96px → 150px) */
+.dash-time { font-size: 150px; font-weight: 300; line-height: 1; font-variant-numeric: tabular-nums; }
+.dash-date { font-size: 32px; margin-top: 10px; }
+.dash-reason { font-size: 20px; margin-top: 10px; opacity: .85; min-height: 1.4em; }
+/* 오른쪽 아래 '헤이 포토' 안내(#wake-badge, 아래에서 약 16~49px)와 겹치지 않게 올린다 */
+.dash-right { text-align: right; margin-bottom: 44px; }
 .dash-weather { font-size: 34px; }
 .dash-weather2, .dash-holiday { font-size: 18px; margin-top: 6px; opacity: .9; }
 .dash-night-clock {
   display: none; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
-  font-size: 140px; font-weight: 200; color: #5a5f6b; font-variant-numeric: tabular-nums;
+  font-size: 200px; font-weight: 200; color: #5a5f6b; font-variant-numeric: tabular-nums;
   transition: transform 2s ease;
 }
 #dashboard.dim .dash-photo.show { opacity: .3; }
@@ -757,7 +759,7 @@ body:has(#slideshow:not([hidden])) #wake-badge[data-state="standby"] { opacity: 
 #dashboard.night .dash-night-clock { display: block; }
 @media (max-width: 900px) {
   .dash-info { flex-direction: column; align-items: flex-start; padding: 60px 20px 24px; }
-  .dash-right { text-align: left; }
-  .dash-time { font-size: 64px; }
-  .dash-night-clock { font-size: 88px; }
+  .dash-right { text-align: left; margin-bottom: 44px; }
+  .dash-time { font-size: 96px; }
+  .dash-night-clock { font-size: 120px; }
 }

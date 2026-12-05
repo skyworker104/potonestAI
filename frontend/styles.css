@@ -741,6 +741,10 @@ body:has(#slideshow:not([hidden])) #wake-badge[data-state="standby"] { opacity: 
 .dash-src label { display: inline-flex; align-items: center; gap: 4px; }
 .dash-src input[type="radio"] { accent-color: var(--accent); }
 .dash-src select { max-width: 220px; padding: 5px 8px; }
+.dash-check { display: flex; align-items: center; gap: 6px; }
+.dash-check input { accent-color: var(--accent); }
+/* 주변이 어두우면 덮는 검은 막(presence.js) — 터치는 통과, 천천히 바뀐다 */
+.dash-shade { position: absolute; inset: 0; background: #000; opacity: 0; pointer-events: none; transition: opacity 3s ease; }
 #dashboard { position: fixed; inset: 0; z-index: 2500; background: #000; overflow: hidden; cursor: pointer; }
 #dashboard[hidden] { display: none; }
 .dash-photo {

@@ -243,6 +243,39 @@ def _weather_scores(kind, embs):
         return {}
 
 
+def _junk_ids(embs):
+    """스크린샷·문서를 찍은 사진으로 보이는 id 집합 — 정리 추천(cleanup)과 같은 분류를 쓴다.
+
+    분류만으로는 셀카·풍경도 걸리므로(정리 추천에서 태블릿 1.6만 장을 보며 확인) 글자가 조금이라도
+    있거나(OCR 15자 이상) 카메라 정보(EXIF)가 없을 때만 뺀다. 지우는 게 아니라 대기 화면에 안 보이는 것이라
+    정리 추천(문서는 OCR 40자 이상)보다 조금 적극적이다. 분류할 수 없으면 빈 집합.
+    """
+    try:
+        from . import cleanup
+        labels, prompts = cleanup._prompt_matrix()
+        pos, mat = embs
+        best = labels[(mat @ prompts.T).argmax(1)]
+        ids = list(pos)
+        return {mid for mid in ids if best[pos[mid]] in ("screenshot", "document")}
+    except Exception:
+        return set()
+
+
+def _looks_junk(r, junk):
+    if r["id"] not in junk:
+        return False
+    if (r["ocr_len"] or 0) >= JUNK_MIN_OCR:
+        return True
+    try:
+        from . import cleanup
+        return not cleanup._has_camera(r["id"], r["path"])
+    except Exception:
+        return False
+
+
+JUNK_MIN_OCR = 15
+
+
 def pick_photos(today, weather_code=None, limit=PHOTO_LIMIT, embs=None):
     """오늘과 어울리는 사진.
 
@@ -262,9 +295,10 @@ def pick_photos(today, weather_code=None, limit=PHOTO_LIMIT, embs=None):
     elif embs is None:
         embs = _embeddings()
     wscores = _weather_scores(kind, embs) if kind and embs else {}
+    junk = _junk_ids(embs) if embs else set()
 
     for r in _candidates():
-        if not _ok(r):
+        if not _ok(r) or _looks_junk(r, junk):
             continue
         taken = _taken_date(r)
         if taken is None or taken >= today:
@@ -409,6 +443,29 @@ def dashboard(album: Optional[int] = None):
     photos, final = todays_photos(today, w["code"] if w else None)
     return dict(out, photos=photos, source="recommend",
                 photos_final=final)   # False면 더 나은 목록을 계산 중 — 화면이 잠시 뒤 다시 받는다
+
+
+# ---------- 3단계: 카메라 사람 감지·주변 밝기 기록 ----------
+# 영상은 브라우저(frontend/presence.js) 안에서만 판단한다. 여기엔 기준을 맞추려고 수치만 남긴다.
+
+SENSOR_LOG_MAX = 2000
+
+
+def _sensor_file():
+    return db.DATA_DIR / "dashboard" / "sensor-log.jsonl"
+
+
+@router.post("/api/dashboard/sensor")
+def sensor_log(body: dict):
+    keep = ("luma", "motion_max", "presence", "exposure", "iso", "shade", "camera", "auto_light")
+    row = {"saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}
+    row.update({k: body[k] for k in keep if k in body and isinstance(body[k], (int, float, bool, type(None)))})
+    f = _sensor_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []
+    lines = (lines + [json.dumps(row, ensure_ascii=False)])[-SENSOR_LOG_MAX:]
+    f.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"ok": True}
 
 
 def reset_cache():

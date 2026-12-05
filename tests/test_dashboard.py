@@ -15,6 +15,8 @@ def media(tmp_path, monkeypatch):
     dashboard.reset_cache()
     # 기본은 이미지 검색 없음(실제 임베딩 모델을 부르지 않게) — 맞춤 시험은 embs를 직접 넘긴다
     monkeypatch.setattr(dashboard, "_embeddings", lambda: None)
+    # 스크린샷·문서 분류도 기본은 없음 — 실제 분류는 문구를 임베딩하느라 모델을 불러 느리다
+    monkeypatch.setattr(dashboard, "_junk_ids", lambda embs: set())
 
     def add(mid, taken, *, kind="image", fav=0, trashed=None, live_of=None, ocr=None,
             place=None, path=None, w=4000, h=3000):
@@ -160,6 +162,29 @@ def test_near_duplicates_skipped(media):
     embs = fake_embs({"a": [1, 0.01, 0], "a_again": [1, 0, 0.01], "b": [0, 1, 0]})
     ids_ = set(ids(dashboard.pick_photos(TODAY, embs=embs)))
     assert "b" in ids_ and len(ids_ & {"a", "a_again"}) == 1
+
+
+def test_screenshots_and_documents_excluded(media, monkeypatch):
+    from backend import cleanup
+    media("chat", "2023-12-05T10:00:00", ocr="가나다라마바사아자차카타")    # 분류: 스크린샷, 글자 있음
+    media("paper", "2022-12-05T10:00:00")                               # 분류: 문서, 글자 없음·카메라 없음
+    media("selfie", "2021-12-05T10:00:00")                              # 분류: 문서(오분류), 카메라 있음·글자 없음
+    media("sea", "2020-12-05T10:00:00")                                 # 분류: 일반
+    embs = fake_embs({"chat": [1, 0, 0, 0], "paper": [0, 1, 0, 0], "selfie": [0, 0, 1, 0], "sea": [0, 0, 0, 1]})
+    monkeypatch.setattr(dashboard, "_junk_ids", lambda e: {"chat", "paper", "selfie"})
+    monkeypatch.setattr(cleanup, "_has_camera", lambda mid, rel: mid == "selfie")
+    assert set(ids(dashboard.pick_photos(TODAY, embs=embs))) == {"selfie", "sea"}
+
+
+def test_sensor_log_keeps_numbers_only_and_is_capped(media, monkeypatch):
+    import json
+    monkeypatch.setattr(dashboard, "SENSOR_LOG_MAX", 3)
+    for i in range(5):
+        dashboard.sensor_log({"luma": 40 + i, "motion_max": 0.02, "presence": i, "image": "data:...",
+                              "camera": True})
+    rows = [json.loads(x) for x in dashboard._sensor_file().read_text().splitlines()]
+    assert [r["luma"] for r in rows] == [42, 43, 44]          # 최근 3줄만
+    assert "image" not in rows[0] and rows[0]["camera"] is True and "saved_at" in rows[0]
 
 
 def test_album_source(media, monkeypatch):

@@ -20,6 +20,9 @@ function dashClampConfig(c) {
   const album = parseInt(c && c.album, 10);
   out.album = Number.isFinite(album) && album > 0 ? album : null;
   out.source = c && c.source === "album" && out.album ? "album" : "recommend";
+  // 카메라 사람 감지·주변 밝기(실험, presence.js) — 기본은 끔(카메라는 켜는 사람이 고른다)
+  out.camera = !!(c && (c.camera === true || c.camera === "true"));
+  out.autoLight = !!(c && (c.autoLight === true || c.autoLight === "true"));
   return out;
 }
 function dashGetConfig() {
@@ -31,10 +34,13 @@ function dashSetConfig(c) {
   const cfg = dashClampConfig(c);
   try { localStorage.setItem("pn-dash", JSON.stringify(cfg)); } catch (_) {}
   dashFetchedAt = 0; // 출처가 바뀌었을 수 있다 — 다음에 다시 받는다
-  if (dashOpen) {   // 열려 있으면 사진 간격·출처를 바로 바꾼다
+  if (dashOpen) {   // 열려 있으면 사진 간격·출처·카메라를 바로 바꾼다
     clearInterval(dashTimers.roll);
     dashTimers.roll = setInterval(dashNextPhoto, cfg.roll * 1000);
     dashLoad();
+    presenceStop();
+    dashSetShade(0);
+    if (cfg.camera || cfg.autoLight) presenceStart(cfg);
   }
   return cfg;
 }
@@ -72,13 +78,19 @@ const dashEl = (() => {
         <div class="dash-holiday"></div>
       </div>
     </div>
-    <div class="dash-night-clock"></div>`;
+    <div class="dash-night-clock"></div>
+    <div class="dash-shade"></div>`;
   document.body.appendChild(el);
   return el;
 })();
 const dashQ = (sel) => dashEl.querySelector(sel);
 
 function isDashboardOpen() { return dashOpen; }
+
+// 주변이 어두우면 대시보드 위에 검은 막을 덮는다(0~1) — 웹에서는 화면 밝기 자체를 바꿀 수 없다
+function dashSetShade(v) {
+  dashQ(".dash-shade").style.opacity = String(Math.max(0, Math.min(0.8, v || 0)));
+}
 
 function dashIsNight(d = new Date()) {
   const h = d.getHours();
@@ -204,6 +216,8 @@ function openDashboard() {
   dashTimers.roll = setInterval(dashNextPhoto, dashGetConfig().roll * 1000);
   dashTimers.shift = setInterval(dashShift, DASH_SHIFT_MS);
   dashAcquireLock();
+  const cfg = dashGetConfig();
+  if (cfg.camera || cfg.autoLight) presenceStart(cfg);   // 대시보드가 열려 있는 동안만 카메라
 }
 
 function closeDashboard() {
@@ -214,6 +228,8 @@ function closeDashboard() {
   dashLock?.release().catch(() => {});
   dashLock = null;
   dashLastActivity = Date.now();
+  presenceStop();
+  dashSetShade(0);
 }
 
 // 어두울 때 첫 터치는 밝히기만, 밝을 때 터치는 닫기. click에서 처리해야 닫힌 뒤

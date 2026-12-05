@@ -440,6 +440,8 @@ async function openSettings() {
     $("#dash-roll").value = dc.roll;
     const src = $(`input[name=dash-source][value="${dc.source}"]`);
     if (src) src.checked = true;
+    $("#dash-camera").checked = dc.camera;
+    $("#dash-autolight").checked = dc.autoLight;
     await fillDashAlbums(dc.album);
   }
   syncSettingsUI();
@@ -515,6 +517,7 @@ $("#settings-save").onclick = async () => {
     dashSetConfig({
       idle: $("#dash-idle").value, dim: $("#dash-dim").value, roll: $("#dash-roll").value,
       source: ($("input[name=dash-source]:checked") || {}).value, album: $("#dash-album").value,
+      camera: $("#dash-camera").checked, autoLight: $("#dash-autolight").checked,
     });
   }
   const r = await api.post("/api/settings", patch);

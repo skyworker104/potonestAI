@@ -12,3 +12,5 @@ python-multipart>=0.0.6
 pillow-heif>=0.16
 # 임베딩 backfill의 메모리 인식 스로틀용 (없으면 /proc/meminfo 폴백)
 psutil>=5.9
+# 대기 화면 대시보드의 '다음 공휴일' — 설·추석 등 음력·대체공휴일 계산 (없으면 그 줄만 숨김)
+holidays>=0.60

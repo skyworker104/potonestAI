@@ -186,6 +186,16 @@ function tryUICommand(text) {
   // "북한산 앨범 열어줘"가 앨범 목록으로, "모든 바다 사진 보여줘"가 전체 사진으로 새던 것.
   // 실행은 commands.js runCommand 하나로 모았다.
 
+  // --- 대기 화면 대시보드 ---
+  if (/(대시보드|대기화면)/.test(t)) {
+    if (/(닫|꺼|그만|나가|종료)/.test(t)) {
+      closeDashboard();
+      speak("대기 화면을 닫았어요.");
+      return true;
+    }
+    return runCommand("open_dashboard");
+  }
+
   // --- 도움말 ---
   if (/^(도움말|도움|help|뭐할수있|어떻게|사용법|예시)/.test(t)) return runCommand("help");
 
@@ -338,6 +348,9 @@ async function openAlbumByName(name) {
 /* from: "phone"이면 폰 리모콘에서 온 발화 — 처리 경로는 마이크와 완전히 같고
    말풍선에 출처만 표시한다. */
 function handleUtterance(text, from) {
+  // 말을 걸면 쓰는 중 — 대시보드는 닫고 그 명령의 화면으로 간다("대시보드 …"는 아래에서 처리)
+  dashActivity();
+  if (isDashboardOpen() && !/(대시보드|대기\s*화면)/.test(text)) closeDashboard();
   const msg = addMsg(text, "user");
   if (from === "phone") {
     const b = document.createElement("span");
@@ -722,6 +735,7 @@ async function wakeUp() {
 
 function onWakeDetected() {
   if (wakeState !== "standby") return;
+  dashActivity(); // 대기 화면이 어두우면 다시 밝힌다
   wakeHeard = false;
   duckSlideshow(true);
   chime("wake");

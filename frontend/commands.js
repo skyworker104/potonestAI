@@ -94,6 +94,10 @@ function runCommand(name, p = {}) {
       showHelp();
       speak("이렇게 찾을 수 있어요. 예시를 보여드릴게요.");
       return true;
+    case "open_dashboard":
+      openDashboard();
+      speak("대기 화면이에요.");
+      return true;
     default:
       return false;
   }

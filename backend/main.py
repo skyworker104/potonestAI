@@ -11,8 +11,8 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Streamin
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import (appdist, cleanup, commands, db, immich, indexer, llm, playback, query_frame,
-               remote, search, storage, takeout, upload, wakeword)
+from . import (appdist, cleanup, commands, dashboard, db, immich, indexer, llm, playback,
+               query_frame, remote, search, storage, takeout, upload, wakeword)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -24,6 +24,7 @@ app.include_router(appdist.router)
 app.include_router(remote.router)
 app.include_router(takeout.router)
 app.include_router(wakeword.router)
+app.include_router(dashboard.router)
 # Immich 공식 앱 호환 계층 — /immich/api 아래에 따로 붙는다 (경로 충돌 방지).
 # 앱은 /.well-known/immich을 보고 그 주소를 찾아간다 (backend/immich/__init__.py).
 app.include_router(immich.router)

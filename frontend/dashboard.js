@@ -1,0 +1,212 @@
+/* PhotoNest AI — 대기 화면 대시보드 (이슈 #2, 설계: claudedocs/standby-dashboard.md)
+   아무도 안 쓰면 오늘의 추천 사진을 전체 화면으로 롤링하고 시계·날짜·서울 날씨·다음 공휴일을 겹쳐 보인다.
+   - 들어가기: 5분 미사용 자동 / 메뉴 버튼 / 음성("대시보드 보여줘")
+   - 밝기: 들어온 지 10분이 지나면 어둡게(낮엔 사진을 어둡게, 밤 23~7시엔 시계만).
+     터치·음성·'헤이 포토'가 오면 다시 밝게. 화면은 끄지 않는다(끄면 크롬이 마이크를 끊는다)
+   - 나가기: 밝을 때 터치 → 원래 화면, 어두울 때 첫 터치는 밝히기만. 음성 명령을 하면 닫고 그 화면으로
+   - 카메라 사람 감지는 2단계 */
+
+const DASH_IDLE_MS = 5 * 60 * 1000;      // 안 쓰면 대시보드로
+const DASH_DIM_MS = 10 * 60 * 1000;      // 대시보드에서 이만큼 더 지나면 어둡게
+const DASH_ROLL_MS = 30 * 1000;          // 사진 바뀌는 간격
+const DASH_REFRESH_MS = 30 * 60 * 1000;  // 날씨·추천 다시 받기
+const DASH_SHIFT_MS = 3 * 60 * 1000;     // 잔상 방지 — 정보 위치를 조금씩 옮긴다
+const DASH_NIGHT_FROM = 23, DASH_NIGHT_TO = 7;
+
+let dashOpen = false;
+let dashDim = false;
+let dashData = null;
+let dashFetchedAt = 0;
+let dashIdx = -1;
+let dashLayer = 0;
+let dashBrightAt = 0;
+let dashLock = null;
+let dashLastActivity = Date.now();
+const dashTimers = {};
+
+const dashEl = (() => {
+  const el = document.createElement("div");
+  el.id = "dashboard";
+  el.hidden = true;
+  el.innerHTML = `
+    <img class="dash-photo" alt=""><img class="dash-photo" alt="">
+    <div class="dash-info">
+      <div class="dash-left">
+        <div class="dash-time"></div>
+        <div class="dash-date"></div>
+        <div class="dash-reason"></div>
+      </div>
+      <div class="dash-right">
+        <div class="dash-weather"></div>
+        <div class="dash-weather2"></div>
+        <div class="dash-holiday"></div>
+      </div>
+    </div>
+    <div class="dash-night-clock"></div>`;
+  document.body.appendChild(el);
+  return el;
+})();
+const dashQ = (sel) => dashEl.querySelector(sel);
+
+function isDashboardOpen() { return dashOpen; }
+
+function dashIsNight(d = new Date()) {
+  const h = d.getHours();
+  return h >= DASH_NIGHT_FROM || h < DASH_NIGHT_TO;
+}
+
+function dashApplyMode() {
+  const night = dashIsNight();
+  dashEl.classList.toggle("dim", dashDim && !night);
+  dashEl.classList.toggle("night", dashDim && night);
+}
+
+// 사람이 쓰고 있다는 신호(터치·음성·웨이크워드) — 대시보드가 어두우면 다시 밝힌다
+function dashActivity() {
+  dashLastActivity = Date.now();
+  if (dashOpen && dashDim) {
+    dashDim = false;
+    dashBrightAt = Date.now();
+    dashApplyMode();
+  }
+}
+
+function dashTick() {
+  const now = new Date();
+  const time = now.toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false });
+  dashQ(".dash-time").textContent = time;
+  dashQ(".dash-night-clock").textContent = time;
+  dashQ(".dash-date").textContent =
+    now.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" });
+  if (!dashDim && Date.now() - dashBrightAt >= DASH_DIM_MS) dashDim = true;
+  dashApplyMode();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  if (Date.now() - dashFetchedAt > DASH_REFRESH_MS || (dashData && dashData.date !== today)) dashLoad();
+}
+
+async function dashLoad() {
+  dashFetchedAt = Date.now(); // 실패해도 매초 다시 부르지 않게
+  let data;
+  try {
+    data = await api.get("/api/dashboard");
+  } catch (_) {
+    return; // 직전 데이터로 계속
+  }
+  const changed = !dashData || dashData.date !== data.date
+    || (dashData.photos || []).length !== (data.photos || []).length;
+  dashData = data;
+  dashRenderInfo();
+  if (changed) { dashIdx = -1; dashNextPhoto(); }
+}
+
+function dashRenderInfo() {
+  const w = dashData && dashData.weather;
+  dashQ(".dash-weather").textContent = w ? `${w.icon} 서울 ${w.temp}°` : "";
+  dashQ(".dash-weather2").textContent = w
+    ? `${w.desc} · 최고 ${w.max}° 최저 ${w.min}°` + (w.pop != null ? ` · 강수 ${w.pop}%` : "")
+    : "";
+  const h = dashData && dashData.holiday;
+  let ht = "";
+  if (h) {
+    const [, m, d] = h.date.split("-").map(Number);
+    ht = h.days === 0 ? `오늘은 ${h.name}` : `다음 공휴일 ${m}월 ${d}일 ${h.name} · ${h.days}일 뒤`;
+  }
+  dashQ(".dash-holiday").textContent = ht;
+}
+
+function dashNextPhoto() {
+  const photos = (dashData && dashData.photos) || [];
+  const imgs = dashEl.querySelectorAll(".dash-photo");
+  if (!photos.length) {
+    imgs.forEach((im) => im.classList.remove("show"));
+    dashQ(".dash-reason").textContent = "";
+    return;
+  }
+  dashIdx = (dashIdx + 1) % photos.length;
+  const p = photos[dashIdx];
+  const next = imgs[1 - dashLayer];
+  next.onload = () => {
+    if (!dashOpen) return;
+    // 가로로 넓은 사진은 화면을 꽉 채우고, 세로·정사각 사진은 잘리지 않게 전체를 보인다
+    next.style.objectFit = p.width && p.height && p.width / p.height >= 1.2 ? "cover" : "contain";
+    next.classList.add("show");
+    imgs[dashLayer].classList.remove("show");
+    dashLayer = 1 - dashLayer;
+    dashQ(".dash-reason").textContent = p.reason || "";
+  };
+  next.onerror = () => { if (dashOpen && photos.length > 1) setTimeout(dashNextPhoto, 500); };
+  next.src = `/media/${encodeURIComponent(p.path)}`;
+}
+
+function dashShift() {
+  const dx = Math.round(Math.random() * 20 - 10);
+  const dy = Math.round(Math.random() * 16 - 8);
+  dashQ(".dash-info").style.transform = `translate(${dx}px, ${dy}px)`;
+  dashQ(".dash-night-clock").style.transform = `translate(calc(-50% + ${dx * 3}px), calc(-50% + ${dy * 3}px))`;
+}
+
+async function dashAcquireLock() {
+  try { dashLock = await navigator.wakeLock?.request("screen"); } catch (_) { dashLock = null; }
+}
+
+function openDashboard() {
+  if (dashOpen) { dashActivity(); return; }
+  if (!$("#slideshow").hidden) stopSlideshow();
+  if (lbIndex >= 0) closeLightbox();
+  dashOpen = true;
+  dashDim = false;
+  dashBrightAt = Date.now();
+  dashEl.hidden = false;
+  dashApplyMode();
+  dashTick();
+  if (dashData) { dashRenderInfo(); dashIdx = -1; dashNextPhoto(); }
+  dashLoad();
+  dashTimers.tick = setInterval(dashTick, 1000);
+  dashTimers.roll = setInterval(dashNextPhoto, DASH_ROLL_MS);
+  dashTimers.shift = setInterval(dashShift, DASH_SHIFT_MS);
+  dashAcquireLock();
+}
+
+function closeDashboard() {
+  if (!dashOpen) return;
+  dashOpen = false;
+  dashEl.hidden = true;
+  Object.values(dashTimers).forEach(clearInterval);
+  dashLock?.release().catch(() => {});
+  dashLock = null;
+  dashLastActivity = Date.now();
+}
+
+// 어두울 때 첫 터치는 밝히기만, 밝을 때 터치는 닫기. click에서 처리해야 닫힌 뒤
+// 같은 터치가 아래 화면의 버튼을 누르지 않는다.
+dashEl.addEventListener("click", (e) => {
+  e.preventDefault();
+  e.stopPropagation();
+  if (dashDim) dashActivity();
+  else closeDashboard();
+});
+
+// 화면 어디든 만지면 '쓰는 중' — 대시보드 바깥 화면에서의 활동
+["pointerdown", "keydown", "wheel"].forEach((ev) =>
+  document.addEventListener(ev, () => { if (!dashOpen) dashLastActivity = Date.now(); },
+    { capture: true, passive: true }));
+
+// 자동 진입 — 무언가 진행 중이면(슬라이드쇼·동영상·대화·창) 들어가지 않는다
+function dashCanAutoOpen() {
+  if (!$("#slideshow").hidden) return false;
+  if (!$("#settings-modal").hidden || !$("#album-modal").hidden) return false;
+  if ([...document.querySelectorAll("video")].some((v) => !v.paused && !v.ended)) return false;
+  if ("speechSynthesis" in window && speechSynthesis.speaking) return false;
+  if (typeof wakeState !== "undefined" && ["listening", "thinking", "speaking"].includes(wakeState)) return false;
+  if (typeof recognizing !== "undefined" && recognizing) return false;
+  return true;
+}
+setInterval(() => {
+  if (!dashOpen && Date.now() - dashLastActivity >= DASH_IDLE_MS && dashCanAutoOpen()) openDashboard();
+}, 10 * 1000);
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && dashOpen) dashAcquireLock(); // 탭을 다녀오면 Wake Lock이 풀린다
+});
+
+$("#dashboard-btn").onclick = () => openDashboard();

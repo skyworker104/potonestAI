@@ -432,6 +432,13 @@ async function openSettings() {
   $("#gm-key").placeholder = s.gemini_key_set ? s.gemini_key_masked : "AIza...";
   $("#gm-model").value = s.gemini_model || s.default_gemini_model || "";
   $("#gm-test-status").textContent = "";
+  // 대기 화면 시간 — 서버가 아니라 이 기기에 저장된 값(dashboard.js)
+  if (typeof dashGetConfig === "function") {
+    const dc = dashGetConfig();
+    $("#dash-idle").value = dc.idle;
+    $("#dash-dim").value = dc.dim;
+    $("#dash-roll").value = dc.roll;
+  }
   syncSettingsUI();
   $("#settings-modal").hidden = false;
 }
@@ -475,6 +482,9 @@ $("#settings-save").onclick = async () => {
   if (key) patch.openrouter_api_key = key; // 비어있으면 기존 키 유지
   const gkey = $("#gm-key").value.trim();
   if (gkey) patch.gemini_api_key = gkey;
+  if (typeof dashSetConfig === "function") {
+    dashSetConfig({ idle: $("#dash-idle").value, dim: $("#dash-dim").value, roll: $("#dash-roll").value });
+  }
   const r = await api.post("/api/settings", patch);
   if (r.error) { $("#or-test-status").className = "err"; $("#or-test-status").textContent = r.error; return; }
   $("#settings-modal").hidden = true;

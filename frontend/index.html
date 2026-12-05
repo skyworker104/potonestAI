@@ -178,6 +178,15 @@
       </div>
     </div>
 
+    <div class="settings-group">
+      <label class="settings-label">🕰️ 대기 화면 대시보드 <small>(이 기기에만 저장)</small></label>
+      <div class="dash-cfg">
+        <label>안 쓰면 <input id="dash-idle" type="number" min="1" max="120" inputmode="numeric"> 분 뒤 열기</label>
+        <label>열린 뒤 <input id="dash-dim" type="number" min="1" max="240" inputmode="numeric"> 분 지나면 어둡게</label>
+        <label>사진은 <input id="dash-roll" type="number" min="5" max="600" inputmode="numeric"> 초마다 바꾸기</label>
+      </div>
+    </div>
+
     <div class="modal-new" style="justify-content:flex-end">
       <button class="modal-close" id="settings-close">닫기</button>
       <button id="settings-save">저장</button>

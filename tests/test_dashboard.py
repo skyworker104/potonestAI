@@ -13,6 +13,8 @@ def media(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "DB_FILE", tmp_path / "photonest.db")
     db.init()
     dashboard.reset_cache()
+    # 기본은 이미지 검색 없음(실제 임베딩 모델을 부르지 않게) — 맞춤 시험은 embs를 직접 넘긴다
+    monkeypatch.setattr(dashboard, "_embeddings", lambda: None)
 
     def add(mid, taken, *, kind="image", fav=0, trashed=None, live_of=None, ocr=None,
             place=None, path=None, w=4000, h=3000):
@@ -101,6 +103,65 @@ def test_year_boundary_and_leap_day(media):
     assert picked["feb28"] == "3년 전 오늘"
 
 
+@pytest.mark.parametrize("code, kind", [(0, None), (3, None), (45, None), (51, "rain"),
+                                        (63, "rain"), (65, "rain"), (81, "rain"), (95, "rain"),
+                                        (71, "snow"), (75, "snow"), (86, "snow"), (None, None)])
+def test_weather_kind(code, kind):
+    assert dashboard.weather_kind(code) == kind
+
+
+def test_lunar_holiday_photos(media):
+    # 2026 추석은 9/25 — 9/20에는 7일 안. 2024 추석(9/17)은 '이맘때'(±7일)로는 못 잡는 날짜다
+    pytest.importorskip("holidays")
+    media("chuseok24", "2024-09-17T12:00:00", place="Gangneung 강릉시 강원도")
+    media("chuseok25", "2025-10-06T12:00:00")
+    media("plain", "2024-06-01T12:00:00")
+    picked = {p["id"]: p["reason"] for p in dashboard.pick_photos(date(2026, 9, 20))}
+    assert picked["chuseok24"] == "2년 전 추석 · 강릉시 강원도"
+    assert picked["chuseok25"] == "1년 전 추석"
+    assert "plain" not in picked
+
+
+def fake_embs(vectors):
+    import numpy as np
+    ids = list(vectors)
+    mat = np.array([vectors[i] for i in ids], dtype=np.float32)
+    mat /= np.linalg.norm(mat, axis=1, keepdims=True)
+    return {mid: i for i, mid in enumerate(ids)}, mat
+
+
+def test_weather_photos_only_on_rainy_days(media, monkeypatch):
+    media("rainy", "2019-07-10T12:00:00", place="Seoul 종로구 서울")
+    media("sunny", "2019-05-10T12:00:00")
+    embs = fake_embs({"rainy": [1, 0, 0], "sunny": [0, 1, 0]})
+    monkeypatch.setattr(dashboard, "_weather_scores", lambda kind, e: {"rainy": 0.31})
+    rainy = {p["id"]: p["reason"] for p in dashboard.pick_photos(TODAY, weather_code=63, embs=embs)}
+    assert rainy == {"rainy": "비 오는 날 · 2019년 · 종로구 서울"}
+    assert dashboard.pick_photos(TODAY, weather_code=0, embs=embs) == []     # 맑은 날엔 없음
+
+
+def test_featured_groups_alternate(media, monkeypatch):
+    for i in range(3):
+        media(f"today{i}", f"{2020 + i}-12-05T10:00:00")
+        media(f"rain{i}", f"201{i}-07-0{i + 1}T10:00:00")
+    # 서로 다른 장면 — 직교 벡터(비슷한 사진 거르기에 걸리지 않게)
+    names = [f"today{i}" for i in range(3)] + [f"rain{i}" for i in range(3)]
+    embs = fake_embs({n: [1 if j == k else 0 for j in range(6)] for k, n in enumerate(names)})
+    monkeypatch.setattr(dashboard, "_weather_scores",
+                        lambda kind, e: {f"rain{i}": 0.3 - i * 0.01 for i in range(3)})
+    order = [p["id"][:4] for p in dashboard.pick_photos(TODAY, weather_code=61, embs=embs)]
+    assert order[:4] == ["toda", "rain", "toda", "rain"]
+
+
+def test_near_duplicates_skipped(media):
+    media("a", "2023-12-05T10:00:00")
+    media("a_again", "2022-12-05T10:00:00")      # 다른 날이지만 같은 장면(임베딩 거의 같음)
+    media("b", "2021-12-05T10:00:00")
+    embs = fake_embs({"a": [1, 0.01, 0], "a_again": [1, 0, 0.01], "b": [0, 1, 0]})
+    ids_ = set(ids(dashboard.pick_photos(TODAY, embs=embs)))
+    assert "b" in ids_ and len(ids_ & {"a", "a_again"}) == 1
+
+
 RAW = {"current": {"temperature_2m": 5.6, "weather_code": 63},
        "daily": {"temperature_2m_max": [8.9], "temperature_2m_min": [3.2],
                  "precipitation_probability_max": [100], "weather_code": [65]}}
@@ -147,3 +208,12 @@ def test_endpoint_shape(media, monkeypatch):
     assert out["date"] == date.today().isoformat()
     assert out["weather"]["desc"] == "비"
     assert out["photos"][0]["id"] == "exact" and "path" in out["photos"][0]
+    # 처음엔 빠른 목록(최종 아님) — 전체 목록은 뒤에서 계산하고 다음 요청부터 쓴다
+    assert out["photos_final"] is False
+    import time
+    for _ in range(100):
+        if not dashboard._bg["running"]:
+            break
+        time.sleep(0.02)
+    again = dashboard.dashboard()
+    assert again["photos_final"] is True and again["photos"][0]["id"] == "exact"

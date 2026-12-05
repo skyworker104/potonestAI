@@ -6,10 +6,34 @@
    - 나가기: 밝을 때 터치 → 원래 화면, 어두울 때 첫 터치는 밝히기만. 음성 명령을 하면 닫고 그 화면으로
    - 카메라 사람 감지는 2단계 */
 
-const DASH_IDLE_MS = 5 * 60 * 1000;      // 안 쓰면 대시보드로
-const DASH_DIM_MS = 10 * 60 * 1000;      // 대시보드에서 이만큼 더 지나면 어둡게
-const DASH_ROLL_MS = 30 * 1000;          // 사진 바뀌는 간격
+// 시간 설정 — 설정 창 '대기 화면'에서 바꾸고 이 기기(localStorage)에만 저장한다
+const DASH_DEFAULTS = { idle: 5, dim: 10, roll: 30 };          // 안 쓰면 N분 뒤 열기, 열린 뒤 N분 지나면 어둡게, N초마다 사진
+const DASH_LIMITS = { idle: [1, 120], dim: [1, 240], roll: [5, 600] };
+function dashClampConfig(c) {
+  const out = {};
+  for (const k of Object.keys(DASH_DEFAULTS)) {
+    const v = Math.round(Number(c && c[k]));
+    const [lo, hi] = DASH_LIMITS[k];
+    out[k] = Number.isFinite(v) && v > 0 ? Math.min(hi, Math.max(lo, v)) : DASH_DEFAULTS[k];
+  }
+  return out;
+}
+function dashGetConfig() {
+  let saved = {};
+  try { saved = JSON.parse(localStorage.getItem("pn-dash") || "{}"); } catch (_) {}
+  return dashClampConfig(saved);
+}
+function dashSetConfig(c) {
+  const cfg = dashClampConfig(c);
+  try { localStorage.setItem("pn-dash", JSON.stringify(cfg)); } catch (_) {}
+  if (dashOpen) {   // 열려 있으면 사진 간격을 바로 바꾼다
+    clearInterval(dashTimers.roll);
+    dashTimers.roll = setInterval(dashNextPhoto, cfg.roll * 1000);
+  }
+  return cfg;
+}
 const DASH_REFRESH_MS = 30 * 60 * 1000;  // 날씨·추천 다시 받기
+const DASH_FINAL_RETRY_MS = 30 * 1000;   // 서버가 더 나은 추천 목록을 계산 중이면 이만큼 뒤 다시
 const DASH_SHIFT_MS = 3 * 60 * 1000;     // 잔상 방지 — 정보 위치를 조금씩 옮긴다
 const DASH_NIGHT_FROM = 23, DASH_NIGHT_TO = 7;
 
@@ -78,7 +102,7 @@ function dashTick() {
   dashQ(".dash-night-clock").textContent = time;
   dashQ(".dash-date").textContent =
     now.toLocaleDateString("ko-KR", { month: "long", day: "numeric", weekday: "long" });
-  if (!dashDim && Date.now() - dashBrightAt >= DASH_DIM_MS) dashDim = true;
+  if (!dashDim && Date.now() - dashBrightAt >= dashGetConfig().dim * 60 * 1000) dashDim = true;
   dashApplyMode();
   const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   if (Date.now() - dashFetchedAt > DASH_REFRESH_MS || (dashData && dashData.date !== today)) dashLoad();
@@ -92,11 +116,19 @@ async function dashLoad() {
   } catch (_) {
     return; // 직전 데이터로 계속
   }
-  const changed = !dashData || dashData.date !== data.date
-    || (dashData.photos || []).length !== (data.photos || []).length;
+  // 목록이 바뀌었는지는 사진 id로 본다 — 빠른 목록과 최종 목록은 장수가 같을 수 있다
+  const sig = (d) => (d.photos || []).map((p) => p.id).join(",");
+  const changed = !dashData || dashData.date !== data.date || sig(dashData) !== sig(data);
   dashData = data;
   dashRenderInfo();
-  if (changed) { dashIdx = -1; dashNextPhoto(); }
+  if (changed) {
+    dashIdx = -1;
+    // 보이는 사진이 있으면 그대로 두고 다음 차례부터 새 목록으로(갑자기 바뀌지 않게)
+    if (!dashEl.querySelector(".dash-photo.show")) dashNextPhoto();
+  }
+  // 서버가 날씨 맞춤·비슷한 사진 거르기를 계산 중이면 잠시 뒤 최종 목록을 받는다
+  clearTimeout(dashTimers.retry);
+  if (data.photos_final === false && dashOpen) dashTimers.retry = setTimeout(dashLoad, DASH_FINAL_RETRY_MS);
 }
 
 function dashRenderInfo() {
@@ -162,7 +194,7 @@ function openDashboard() {
   if (dashData) { dashRenderInfo(); dashIdx = -1; dashNextPhoto(); }
   dashLoad();
   dashTimers.tick = setInterval(dashTick, 1000);
-  dashTimers.roll = setInterval(dashNextPhoto, DASH_ROLL_MS);
+  dashTimers.roll = setInterval(dashNextPhoto, dashGetConfig().roll * 1000);
   dashTimers.shift = setInterval(dashShift, DASH_SHIFT_MS);
   dashAcquireLock();
 }
@@ -202,7 +234,8 @@ function dashCanAutoOpen() {
   return true;
 }
 setInterval(() => {
-  if (!dashOpen && Date.now() - dashLastActivity >= DASH_IDLE_MS && dashCanAutoOpen()) openDashboard();
+  if (!dashOpen && Date.now() - dashLastActivity >= dashGetConfig().idle * 60 * 1000
+      && dashCanAutoOpen()) openDashboard();
 }, 10 * 1000);
 
 document.addEventListener("visibilitychange", () => {

@@ -9,6 +9,7 @@
 import json
 import random
 import re
+import threading
 import time
 import urllib.request
 from datetime import date, datetime
@@ -166,69 +167,224 @@ def _taken_date(r):
         return None
 
 
-def pick_photos(today, limit=PHOTO_LIMIT):
-    """오늘과 어울리는 사진 — N년 전 오늘(±3일) → 이맘때(±7일) → 지난해들의 같은 달 → 즐겨찾기.
+# ---- 2단계: 기념일·날씨 맞춤, 비슷한 사진 거르기 ----
 
-    같은 날 찍은 사진은 PER_DAY_CAP장까지. 같은 날짜(today)면 늘 같은 순서다(롤링이
-    새로고침에도 이어지게). 반환: [{id, path, width, height, reason, taken_at}]
+HOLIDAY_WINDOW = 7      # 오늘부터 이 날짜 안의 공휴일이면 지난해들의 그날 사진을 넣는다
+HOLIDAY_CAP = 10
+WEATHER_CAP = 8
+DUP_SIM = 0.92          # 이미 고른 사진과 임베딩 유사도가 이 이상이면 같은 장면으로 보고 건너뛴다
+# 날씨에 어울리는 사진을 찾는 질의 — (한국어, 영어). 영어 전용 모델(clip-onnx)은 영어를 쓴다
+WEATHER_QUERIES = {
+    "rain": ("비 오는 날 우산 쓴 거리", "a rainy street with umbrellas"),
+    "snow": ("눈 덮인 겨울 풍경", "a snowy winter landscape"),
+}
+WEATHER_LABEL = {"rain": "비 오는 날", "snow": "눈 오는 날"}
+
+
+def weather_kind(code):
+    """WMO 코드 → 'rain' | 'snow' | None(맞춤 사진 없음)."""
+    if code is None:
+        return None
+    if 71 <= code <= 77 or code in (85, 86):
+        return "snow"
+    if 51 <= code <= 67 or 80 <= code <= 82 or code >= 95:
+        return "rain"
+    return None
+
+
+def _holiday_dates(today):
+    """오늘~7일 안 공휴일과 같은 이름의 지난해들 날짜 → {date: (이름, 몇 년 전)}.
+
+    설·추석은 음력이라 해마다 날짜가 달라 'N년 전 오늘'로는 못 잡는다.
     """
-    tiers = {0: [], 1: [], 2: []}     # 0: ±3일, 1: ±7일, 2: 같은 달
-    favorites = []
+    try:
+        import holidays
+    except ImportError:
+        return {}
+    soon = holidays.KR(years=[today.year, today.year + 1], language="ko")
+    names = {n for d, n in soon.items() if 0 <= (d - today).days <= HOLIDAY_WINDOW}
+    if not names:
+        return {}
+    past = holidays.KR(years=range(today.year - 30, today.year), language="ko")
+    return {d: (n, today.year - d.year) for d, n in past.items() if n in names}
+
+
+def _embeddings():
+    """(id → 행 번호, 정규화한 임베딩 행렬). 이미지 검색을 못 쓰면 None — 맞춤·거르기만 빠진다."""
+    try:
+        import numpy as np
+        from . import embedder, indexer
+        if not indexer.ai_available():
+            return None
+        ids, emb = db.load_embeddings(embedder.model_id(), embedder.dim())
+        if not len(ids):
+            return None
+        norms = np.linalg.norm(emb, axis=1, keepdims=True)
+        norms[norms == 0] = 1
+        return {mid: i for i, mid in enumerate(ids)}, emb / norms
+    except Exception:
+        return None
+
+
+def _weather_scores(kind, embs):
+    """오늘 날씨에 어울리는 사진 점수 {id: 점수} — 모델별 기준점 이상만."""
+    try:
+        import numpy as np
+        from . import embedder
+        ko, en = WEATHER_QUERIES[kind]
+        qv = np.asarray(embedder.encode_text([en if embedder.needs_english() else ko])[0])
+        qv = qv / (np.linalg.norm(qv) or 1)
+        pos, emb = embs
+        scores = emb @ qv
+        th = embedder.params()["score_threshold"]
+        return {mid: float(scores[i]) for mid, i in pos.items() if scores[i] >= th}
+    except Exception:
+        return {}
+
+
+def pick_photos(today, weather_code=None, limit=PHOTO_LIMIT, embs=None):
+    """오늘과 어울리는 사진.
+
+    오늘의 특별한 묶음 — N년 전 오늘(±3일) · 다가오는 기념일 · 오늘 날씨 — 을 번갈아 앞에 두고,
+    그다음 이맘때(±7일) → 지난해들의 같은 달 → 즐겨찾기로 채운다.
+    같은 날 찍은 사진은 PER_DAY_CAP장까지, 이미 고른 사진과 너무 비슷한 사진은 건너뛴다.
+    같은 날짜·날씨면 늘 같은 순서다(롤링이 새로고침에도 이어지게).
+    embs: None이면 이미지 검색에서 읽는다(태블릿에서 수 초), False면 쓰지 않는다(빠른 목록 —
+    날씨 맞춤·비슷한 사진 거르기 없이), 테스트는 (pos, 정규화 행렬)을 직접 넘긴다.
+    반환: [{id, path, width, height, reason, taken_at}]
+    """
+    groups = {k: [] for k in ("today", "holiday", "weather", "week", "month", "fav")}
+    hol = _holiday_dates(today)
+    kind = weather_kind(weather_code)
+    if embs is False:
+        embs = None
+    elif embs is None:
+        embs = _embeddings()
+    wscores = _weather_scores(kind, embs) if kind and embs else {}
+
     for r in _candidates():
         if not _ok(r):
             continue
         taken = _taken_date(r)
-        if taken is None:
+        if taken is None or taken >= today:
             continue
-        ann = _anniversary(taken, today)
+        place = _short_place(r["place_name"])
+        tail = f" · {place}" if place else ""
         item = {"id": r["id"], "path": r["path"], "width": r["width"], "height": r["height"],
                 "taken_at": r["taken_at"], "_day": taken.isoformat()}
+        if taken in hol:
+            name, years = hol[taken]
+            groups["holiday"].append(dict(item, reason=f"{years}년 전 {name}{tail}"))
+            continue
+        ann = _anniversary(taken, today)
         if ann:
             years, diff = ann
-            tier = 0 if diff <= 3 else 1 if diff <= 7 else 2 if taken.month == today.month else None
-            if tier is not None:
-                item["reason"] = _reason(years, diff, _short_place(r["place_name"]))
-                tiers[tier].append(item)
+            g = "today" if diff <= 3 else "week" if diff <= 7 else \
+                "month" if taken.month == today.month else None
+            if g:
+                groups[g].append(dict(item, reason=_reason(years, diff, place)))
                 continue
+        if r["id"] in wscores:
+            groups["weather"].append(dict(item, reason=f"{WEATHER_LABEL[kind]} · {taken.year}년{tail}",
+                                          _score=wscores[r["id"]]))
+            continue
         if r["favorite"]:
-            place = _short_place(r["place_name"])
-            item["reason"] = "즐겨찾기" + (f" · {place}" if place else "")
-            favorites.append(item)
+            groups["fav"].append(dict(item, reason="즐겨찾기" + tail))
 
-    rng = random.Random(today.isoformat())
-    picked, per_day = [], {}
-    for group in (tiers[0], tiers[1], tiers[2], favorites):
-        rng.shuffle(group)
-        for it in group:
+    rng = random.Random(f"{today.isoformat()}:{kind}")
+    for k in ("today", "holiday", "week", "month", "fav"):
+        rng.shuffle(groups[k])
+    groups["weather"].sort(key=lambda it: -it["_score"])   # 날씨는 가장 어울리는 것부터
+
+    caps = {"holiday": HOLIDAY_CAP, "weather": WEATHER_CAP}
+    count = {k: 0 for k in groups}
+    picked, per_day, vecs = [], {}, []
+
+    def accept(k, it):
+        if count[k] >= caps.get(k, limit) or per_day.get(it["_day"], 0) >= PER_DAY_CAP:
+            return False
+        if embs is not None and it["id"] in embs[0]:
+            v = embs[1][embs[0][it["id"]]]
+            if any(float(v @ u) >= DUP_SIM for u in vecs):
+                return False
+            vecs.append(v)
+        per_day[it["_day"]] = per_day.get(it["_day"], 0) + 1
+        count[k] += 1
+        picked.append(it)
+        return True
+
+    # 특별한 묶음은 한 장씩 번갈아 — 한 종류만 계속 나오지 않게
+    featured = ["today", "holiday", "weather"]
+    cursor = {k: 0 for k in featured}
+    while len(picked) < limit and any(cursor[k] < len(groups[k]) for k in featured):
+        for k in featured:
+            while cursor[k] < len(groups[k]) and len(picked) < limit:
+                it = groups[k][cursor[k]]
+                cursor[k] += 1
+                if accept(k, it):
+                    break
+    for k in ("week", "month", "fav"):
+        for it in groups[k]:
             if len(picked) >= limit:
                 break
-            if per_day.get(it["_day"], 0) >= PER_DAY_CAP:
-                continue
-            per_day[it["_day"]] = per_day.get(it["_day"], 0) + 1
-            picked.append(it)
+            accept(k, it)
     for it in picked:
         it.pop("_day", None)
+        it.pop("_score", None)
     return picked
 
 
-def todays_photos(today):
-    if _photos["date"] != today:
-        _photos.update(date=today, items=pick_photos(today))
-    return _photos["items"]
+_fast = {"date": None, "items": []}
+_bg = {"key": None, "running": False}
+_bg_lock = threading.Lock()
+
+
+def _compute_full(today, weather_code, key):
+    try:
+        _photos.update(date=key, items=pick_photos(today, weather_code))
+    except Exception:
+        pass
+    finally:
+        _bg["running"] = False
+
+
+def todays_photos(today, weather_code=None):
+    """(사진 목록, 최종 여부). 날짜·날씨 종류마다 하루 한 번 고른다.
+
+    전체 목록(날씨 맞춤·비슷한 사진 거르기)은 임베딩을 읽느라 태블릿에서 10초 남짓 걸려,
+    처음엔 빠른 목록을 바로 돌려주고 전체 목록은 뒤에서 계산한다 — 다음 요청부터 그것을 쓴다.
+    서버 시작 때 미리 하지 않는다(재시작 직후 메모리가 빠듯해 검색 첫 응답이 늦어진 일이 있다).
+    """
+    key = (today, weather_kind(weather_code))
+    if _photos["date"] == key:
+        return _photos["items"], True
+    with _bg_lock:
+        if _fast["date"] != key:
+            _fast.update(date=key, items=pick_photos(today, weather_code, embs=False))
+        if not (_bg["running"] and _bg["key"] == key):
+            _bg.update(key=key, running=True)
+            threading.Thread(target=_compute_full, args=(today, weather_code, key),
+                             daemon=True).start()
+    return _fast["items"], False
 
 
 @router.get("/api/dashboard")
 def dashboard():
     today = date.today()
+    w = weather()
+    photos, final = todays_photos(today, w["code"] if w else None)
     return {
         "date": today.isoformat(),
-        "weather": weather(),
+        "weather": w,
         "holiday": next_holiday(today),
-        "photos": todays_photos(today),
+        "photos": photos,
+        "photos_final": final,   # False면 더 나은 목록을 계산 중 — 화면이 잠시 뒤 다시 받는다
     }
 
 
 def reset_cache():
     """테스트용 — 다음 요청에서 사진·날씨를 다시 고른다."""
     _photos.update(date=None, items=[])
+    _fast.update(date=None, items=[])
+    _bg.update(key=None, running=False)
     _weather.update(at=0.0, data=None)

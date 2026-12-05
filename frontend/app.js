@@ -438,10 +438,39 @@ async function openSettings() {
     $("#dash-idle").value = dc.idle;
     $("#dash-dim").value = dc.dim;
     $("#dash-roll").value = dc.roll;
+    const src = $(`input[name=dash-source][value="${dc.source}"]`);
+    if (src) src.checked = true;
+    await fillDashAlbums(dc.album);
   }
   syncSettingsUI();
   $("#settings-modal").hidden = false;
 }
+
+// 대시보드 사진 출처의 앨범 목록 — 사진 수와 함께. '대시보드' 앨범이 없으면 만들기 버튼을 보인다
+async function fillDashAlbums(selectedId) {
+  let albums = [];
+  try { ({ albums } = await api.get("/api/albums")); } catch (_) {}
+  const sel = $("#dash-album");
+  sel.innerHTML = albums.length
+    ? albums.map((a) => `<option value="${a.id}">${escapeHtml(a.name)} (${a.count}장)</option>`).join("")
+    : `<option value="">앨범이 없어요</option>`;
+  if (selectedId && albums.some((a) => a.id === selectedId)) sel.value = String(selectedId);
+  $("#dash-album-new").hidden = albums.some((a) => a.name === "대시보드");
+}
+
+function escapeHtml(s) {
+  return String(s).replace(/[&<>"']/g, (ch) =>
+    ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[ch]));
+}
+
+$("#dash-album-new").onclick = async () => {
+  const r = await api.post("/api/albums", { name: "대시보드" }).catch(() => null);
+  if (!r || !r.id) return;
+  await fillDashAlbums(r.id);
+  $('input[name=dash-source][value="album"]').checked = true;
+  $("#dash-album-hint").textContent =
+    "'대시보드' 앨범을 만들었어요. 사진을 고른 뒤 '📁 앨범에 추가'로 넣으면 대기 화면에 나와요. 저장을 눌러 주세요.";
+};
 
 $("#settings-btn").onclick = openSettings;
 $("#settings-close").onclick = () => ($("#settings-modal").hidden = true);
@@ -483,7 +512,10 @@ $("#settings-save").onclick = async () => {
   const gkey = $("#gm-key").value.trim();
   if (gkey) patch.gemini_api_key = gkey;
   if (typeof dashSetConfig === "function") {
-    dashSetConfig({ idle: $("#dash-idle").value, dim: $("#dash-dim").value, roll: $("#dash-roll").value });
+    dashSetConfig({
+      idle: $("#dash-idle").value, dim: $("#dash-dim").value, roll: $("#dash-roll").value,
+      source: ($("input[name=dash-source]:checked") || {}).value, album: $("#dash-album").value,
+    });
   }
   const r = await api.post("/api/settings", patch);
   if (r.error) { $("#or-test-status").className = "err"; $("#or-test-status").textContent = r.error; return; }

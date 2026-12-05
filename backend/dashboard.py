@@ -13,6 +13,7 @@ import threading
 import time
 import urllib.request
 from datetime import date, datetime
+from typing import Optional
 
 from fastapi import APIRouter
 
@@ -368,18 +369,46 @@ def todays_photos(today, weather_code=None):
     return _fast["items"], False
 
 
+ALBUM_LIMIT = 300
+
+
+def album_photos(album_id, today):
+    """사용자가 고른 대시보드 앨범의 사진 — 날마다 순서를 섞는다. 앨범이 없거나 비면 None.
+
+    설정 창 '대기 화면 → 사진 출처: 앨범'(frontend가 ?album=으로 넘긴다). 동영상은 뺀다.
+    """
+    album = db.get_album(album_id)
+    if not album:
+        return None
+    items = [it for it in db.list_photos(album_id=album_id, limit=5000) if it["type"] == "image"]
+    if not items:
+        return None
+    random.Random(f"{today.isoformat()}:album:{album_id}").shuffle(items)
+    out = []
+    for it in items[:ALBUM_LIMIT]:
+        taken = _taken_date(it) if it.get("taken_at") else None
+        when = f"{taken.year}년 {taken.month}월" if taken else ""
+        reason = " · ".join(x for x in (when, _short_place(it.get("place_name"))) if x)
+        out.append({"id": it["id"], "path": it["path"], "width": it["width"],
+                    "height": it["height"], "taken_at": it["taken_at"], "reason": reason})
+    return out
+
+
 @router.get("/api/dashboard")
-def dashboard():
+def dashboard(album: Optional[int] = None):
+    """album을 주면 그 앨범 사진, 없으면(기본) 오늘의 추천. 앨범이 비거나 없으면 추천으로 돌아간다."""
     today = date.today()
     w = weather()
+    out = {"date": today.isoformat(), "weather": w, "holiday": next_holiday(today)}
+    if album is not None:
+        photos = album_photos(album, today)
+        if photos:
+            return dict(out, photos=photos, photos_final=True, source="album",
+                        album_name=db.get_album(album)["name"])
+        out["album_missing"] = True   # 화면이 '앨범이 비어 추천으로 보여요'를 알릴 수 있게
     photos, final = todays_photos(today, w["code"] if w else None)
-    return {
-        "date": today.isoformat(),
-        "weather": w,
-        "holiday": next_holiday(today),
-        "photos": photos,
-        "photos_final": final,   # False면 더 나은 목록을 계산 중 — 화면이 잠시 뒤 다시 받는다
-    }
+    return dict(out, photos=photos, source="recommend",
+                photos_final=final)   # False면 더 나은 목록을 계산 중 — 화면이 잠시 뒤 다시 받는다
 
 
 def reset_cache():

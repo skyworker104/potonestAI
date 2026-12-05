@@ -184,6 +184,14 @@
         <label>안 쓰면 <input id="dash-idle" type="number" min="1" max="120" inputmode="numeric"> 분 뒤 열기</label>
         <label>열린 뒤 <input id="dash-dim" type="number" min="1" max="240" inputmode="numeric"> 분 지나면 어둡게</label>
         <label>사진은 <input id="dash-roll" type="number" min="5" max="600" inputmode="numeric"> 초마다 바꾸기</label>
+        <div class="dash-src">
+          <span>사진 출처</span>
+          <label><input type="radio" name="dash-source" value="recommend"> 오늘의 추천</label>
+          <label><input type="radio" name="dash-source" value="album"> 앨범</label>
+          <select id="dash-album"></select>
+          <button type="button" id="dash-album-new" class="btn-secondary">'대시보드' 앨범 만들기</button>
+        </div>
+        <p class="settings-hint" id="dash-album-hint">오늘의 추천: N년 전 오늘·다가오는 기념일·날씨에 맞춰 골라요. 앨범: 그 앨범에 넣어 둔 사진만 보여 줘요(비어 있으면 추천으로).</p>
       </div>
     </div>
 

@@ -162,6 +162,31 @@ def test_near_duplicates_skipped(media):
     assert "b" in ids_ and len(ids_ & {"a", "a_again"}) == 1
 
 
+def test_album_source(media, monkeypatch):
+    media("p1", "2021-07-03T10:00:00", place="Seoul 종로구 서울")
+    media("p2", "2019-01-01T10:00:00")
+    media("vid", "2020-05-05T10:00:00", kind="video")
+    media("other", "2023-12-05T10:00:00")            # 앨범 밖 — 앨범 모드에선 안 나온다
+    aid = db.create_album("대시보드")
+    db.add_to_album(aid, ["p1", "p2", "vid"])
+    monkeypatch.setattr(dashboard, "_fetch_weather", lambda: RAW)
+    out = dashboard.dashboard(album=aid)
+    assert out["source"] == "album" and out["album_name"] == "대시보드" and out["photos_final"] is True
+    reasons = {p["id"]: p["reason"] for p in out["photos"]}
+    assert reasons == {"p1": "2021년 7월 · 종로구 서울", "p2": "2019년 1월"}     # 동영상 제외
+    assert [p["id"] for p in dashboard.dashboard(album=aid)["photos"]] == [p["id"] for p in out["photos"]]
+
+
+def test_album_empty_or_missing_falls_back_to_recommend(media, monkeypatch):
+    media("other", f"2020-{date.today():%m-%d}T10:00:00")
+    empty = db.create_album("빈 앨범")
+    monkeypatch.setattr(dashboard, "_fetch_weather", lambda: RAW)
+    for album in (empty, 99999):
+        out = dashboard.dashboard(album=album)
+        assert out["source"] == "recommend" and out["album_missing"] is True
+        assert [p["id"] for p in out["photos"]] == ["other"]
+
+
 RAW = {"current": {"temperature_2m": 5.6, "weather_code": 63},
        "daily": {"temperature_2m_max": [8.9], "temperature_2m_min": [3.2],
                  "precipitation_probability_max": [100], "weather_code": [65]}}

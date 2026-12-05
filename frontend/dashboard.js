@@ -16,6 +16,10 @@ function dashClampConfig(c) {
     const [lo, hi] = DASH_LIMITS[k];
     out[k] = Number.isFinite(v) && v > 0 ? Math.min(hi, Math.max(lo, v)) : DASH_DEFAULTS[k];
   }
+  // 사진 출처 — 기본은 오늘의 추천. 'album'이면 고른 앨범의 사진(앨범이 비면 서버가 추천으로 돌아간다)
+  const album = parseInt(c && c.album, 10);
+  out.album = Number.isFinite(album) && album > 0 ? album : null;
+  out.source = c && c.source === "album" && out.album ? "album" : "recommend";
   return out;
 }
 function dashGetConfig() {
@@ -26,9 +30,11 @@ function dashGetConfig() {
 function dashSetConfig(c) {
   const cfg = dashClampConfig(c);
   try { localStorage.setItem("pn-dash", JSON.stringify(cfg)); } catch (_) {}
-  if (dashOpen) {   // 열려 있으면 사진 간격을 바로 바꾼다
+  dashFetchedAt = 0; // 출처가 바뀌었을 수 있다 — 다음에 다시 받는다
+  if (dashOpen) {   // 열려 있으면 사진 간격·출처를 바로 바꾼다
     clearInterval(dashTimers.roll);
     dashTimers.roll = setInterval(dashNextPhoto, cfg.roll * 1000);
+    dashLoad();
   }
   return cfg;
 }
@@ -112,7 +118,8 @@ async function dashLoad() {
   dashFetchedAt = Date.now(); // 실패해도 매초 다시 부르지 않게
   let data;
   try {
-    data = await api.get("/api/dashboard");
+    const cfg = dashGetConfig();
+    data = await api.get(cfg.source === "album" ? `/api/dashboard?album=${cfg.album}` : "/api/dashboard");
   } catch (_) {
     return; // 직전 데이터로 계속
   }

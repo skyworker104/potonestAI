@@ -813,7 +813,8 @@ function startLive() {
   clearTimeout(wakeTimer);
   setWakeState("listening", "연결 중… 말씀하셔도 돼요");
   PNLive.start({
-    onListening: () => { chime("listen"); if (wakeState === "listening") setWakeState("listening", "듣고 있어요 — 말씀하세요"); },
+    // 마이크는 바로 열려 말을 모으지만, '띵'은 연결이 끝나 들을 준비가 됐을 때 live.js가 낸다
+    onReady: () => { if (wakeState === "listening" && !wakeHeard) setWakeState("listening", "듣고 있어요 — 말씀하세요"); },
     onUser: (t) => { wakeHeard = true; dashActivity(); if (wakeState !== "thinking") setWakeState("listening", t); },
     onTool: (u) => setWakeState("thinking", u),
     onAiStart: () => setWakeState("speaking", ""),

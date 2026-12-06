@@ -11,7 +11,8 @@
   const BARGE_RMS = 0.06;          // AI가 말하는 동안엔 이보다 커야 보낸다 — 스피커 소리(에코)로 스스로 끊기지 않게
   const LIVE_FIRST_MS = 10000;     // 깨운 뒤 아무 말 없으면(오탐) 조용히 끝
   const LIVE_IDLE_MS = 10000;      // 대화 뒤 말이 없으면 끝
-  const LIVE_MAX_MS = 5 * 60000;   // 한 번 깨워서 최대 5분
+  const LIVE_MAX_MS = 10 * 60000;  // 한 번 깨워서 최대 10분(말하는 중이면 미룬다) — 5분은 대화 도중에 끊겼다(실사용 2026-12-06)
+  const REPEAT_MS = 20000;         // 같은 요청을 이 안에 또 부르면 앞 결과를 다시 쓴다(실사용에서 같은 검색 2번)
   const BUFFER_MAX = 150;          // 연결 전 모아 둘 소리(15초)
 
   const VOICES = ["Aoede", "Kore", "Zephyr", "Charon", "Puck"];
@@ -38,14 +39,19 @@
   function systemText(albums, persons) {
     return `너는 가정용 사진 앱 PhotoNest의 음성 비서다. 한국어로 짧게(한두 문장) 말한다.
 사진 찾기·보기·앨범·슬라이드쇼·대시보드·설정처럼 사진이나 화면에 관한 요청은 반드시 execute 도구에
-사용자의 말을 넘기고, 돌아온 reply를 바탕으로 답한다. 도구를 부르기 직전에 "찾아볼게요", "네, 열게요"처럼
-아주 짧게 먼저 말한다.
-- "찾아볼게요"라고 말했으면 그 턴에 반드시 execute를 부른다. 말만 하고 끝내지 않는다.
+사용자의 말을 넘긴다. 사진 검색이면 도구를 부르기 직전에 "찾아볼게요"라고만 짧게 말한다.
+화면 조작(앨범·화면 열기, 슬라이드쇼 시작·멈춤, 닫기)은 먼저 말하지 말고 바로 execute를 부른다.
+- "찾아볼게요"라고 말했으면 그 턴에 반드시 execute를 부른다. 말만 하고 끝내지 않는다. 같은 요청을 두 번 부르지 않는다.
+- 결과 말하기(사용자 요청): 화면에 결과가 나오므로 reply를 그대로 읽지 않는다.
+  · 찾았으면(found=true) "찾았어요."라고만 한다. 사용자가 몇 장인지 물었을 때만 수를 말한다.
+  · 못 찾았으면(found=false) reply에 나온 이유를 한 문장으로 말한다(예: "동영상은 아직 얼굴 인식이 안 돼서 못 찾았어요").
+    조건을 바꿔 다시 찾았다는 말이 reply에 있으면 그것도 짧게 알린다.
+  · 화면 조작은 "열었어요", "시작했어요"처럼 한마디로 끝낸다.
 - 사진/동영상, 인물, 날짜, 장소 같은 조건 단어는 빠뜨리지 않고 그대로 넘긴다.
 - "아니 작년 거", "거기서 몇 장이야?"처럼 이어 말하면 앞 요청과 합쳐 완전한 한 문장으로 넘긴다.
 - 결과에 대해 다시 묻는데 직전 도구 결과(photos·videos 수)로 답할 수 없으면 추측하지 말고 execute를 다시 부른다.
 - 앨범·인물 이름은 아래 목록의 표기 그대로 쓴다(영어로 바꾸지 않는다). 비슷하게 들리면 목록의 이름으로 고친다.
-- reply에 나온 조건과 숫자만 말한다. 화면에 결과가 이미 나와 있으니 목록을 길게 읽지 않는다.
+- reply에 없는 조건이나 숫자를 지어내지 않는다.
 - 도구가 끝나면 작업은 끝난 것이다. "확인 중", "기다려 주세요"라고 하지 않는다. reply가 비어 있으면
   "그건 아직 음성으로 할 수 없어요"라고 말한다.
 - 사용자가 "그만", "됐어", "고마워 끝" 처럼 대화를 끝내면 짧게 인사하고 end_conversation을 부른다.
@@ -145,6 +151,20 @@
       if (!S.sources.size && !aiSpeaking()) { S.hooks.onAiDone?.(); armIdle(LIVE_IDLE_MS); }
     };
   }
+  // 들을 준비가 됐다는 '띵' — 답 음성과 같은 출력으로 낸다. 마이크를 막 연 때는 안드로이드가 오디오를 통화
+  // 모드로 바꾸는 중이라 알림음이 묻혔다(실사용 2026-12-06 "네, 말씀하세요가 안 나와요")
+  function ding() {
+    try {
+      const t = S.out.currentTime + 0.02, o = S.out.createOscillator(), g = S.out.createGain();
+      o.frequency.value = 1046;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      o.connect(g).connect(S.out.destination);
+      o.start(t); o.stop(t + 0.25);
+    } catch (_) { /* 소리 실패는 대화와 무관 */ }
+  }
+
   function stopPlayback() {
     if (!S) return;
     for (const s of S.sources) { try { s.stop(); } catch (_) {} }
@@ -161,11 +181,18 @@
     }
     const utterance = call.args?.utterance || "";
     const t0 = performance.now();
-    S.toolBusy = true;
-    S.hooks.onTool?.(utterance);
     let res;
-    try { res = await S.hooks.execute(utterance); } catch (e) { res = { reply: "실행하지 못했어요: " + e.message }; }
-    if (!S) return;
+    const last = S.lastTool;
+    if (last && last.utterance === utterance && t0 - last.at < REPEAT_MS) {
+      res = last.res;   // 같은 요청을 또 부름 — 다시 검색하지 않는다(3~5초 아낌)
+      log("tool-repeat");
+    } else {
+      S.toolBusy = true;
+      S.hooks.onTool?.(utterance);
+      try { res = await S.hooks.execute(utterance); } catch (e) { res = { reply: "실행하지 못했어요: " + e.message }; }
+      if (!S) return;
+      S.lastTool = { utterance, at: performance.now(), res };
+    }
     S.toolBusy = false;
     const ms = Math.round(performance.now() - t0);
     S.turn.tools.push({ utterance, reply: res.reply || "", ms });
@@ -173,6 +200,7 @@
     S.toolSentAt = performance.now();
     S.ws?.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: call.id, name: call.name,
       response: { reply: res.reply || "(빈 답 — 지원하지 않는 요청)", count: res.count ?? null,
+                  found: res.intent === "search" ? (res.count || 0) > 0 : !!res.reply,
                   photos: res.photos ?? 0, videos: res.videos ?? 0, intent: res.intent || null } }] } }));
     armIdle(LIVE_IDLE_MS);
   }
@@ -188,6 +216,8 @@
     if (msg.setupComplete) {
       S.ready = true;
       log("ready");
+      ding();
+      S.hooks.onReady?.();
       for (const m of S.buffer) S.ws.send(m);
       S.buffer = [];
       return;
@@ -238,7 +268,12 @@
       log("mic");
       hooks.onListening?.();
       armIdle(LIVE_FIRST_MS);
-      S.maxTimer = setTimeout(() => stop("max"), LIVE_MAX_MS);
+      const maxCheck = () => {
+        if (!S || S !== me) return;
+        if (S.toolBusy || aiSpeaking() || performance.now() - S.lastVoice < 3000) { S.maxTimer = setTimeout(maxCheck, 2000); return; }
+        stop("max");
+      };
+      S.maxTimer = setTimeout(maxCheck, LIVE_MAX_MS);
 
       const [tokRes, albums, persons] = await Promise.all([
         fetch("/api/voice/live-token", { method: "POST" }), names("/api/albums", "albums"), names("/api/persons", "persons")]);

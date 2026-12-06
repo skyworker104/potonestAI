@@ -195,6 +195,9 @@ KO_EN = [
     ("아기", "baby"), ("아이", "child"), ("가족", "family"), ("사람", "person"),
     ("셀카", "selfie"), ("결혼", "wedding"), ("생일", "birthday party"),
     ("자동차", "car"), ("자전거", "bicycle"), ("오토바이", "motorcycle"),
+    # '~산·~도'로 끝나 산·섬 이름으로 잘못 읽히던 물건·장소어(GeoNames에 같은 이름 지형이 있다) —
+    # 음성 대화 실측 2026-12-06: "우산 들고 있는 사진"이 '우산'(산) 반경 12km 검색이 됐다
+    ("우산", "umbrella"), ("양산", "parasol"), ("화산", "volcano"), ("복도", "hallway"), ("지도", "map"),
     ("비행기", "airplane"), ("기차", "train"), ("배", "boat ship"),
     ("하늘", "sky"), ("구름", "clouds"), ("비", "rain"), ("무지개", "rainbow"),
     ("호수", "lake"), ("강", "river"), ("섬", "island"),

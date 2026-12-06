@@ -128,3 +128,14 @@ def test_person_video_explains_no_face_index(chat, monkeypatch):
     out = chat("윤예소 동영상 보여줘")
     assert out["reply"].startswith(
         "동영상은 아직 얼굴 인식을 하지 않아서 '윤예소'님이 나온 동영상은 찾을 수 없어요.")
+
+
+@pytest.mark.parametrize("text, place", [
+    ("우산 들고 있는 사진", None),     # 음성 대화 실측: '우산'(산) 반경 12km로 찾았다
+    ("지도 사진", None),
+    ("북한산 사진", "북한산"),
+])
+def test_object_words_are_not_landmarks(text, place):
+    from backend import landmarks
+    hit = landmarks.detect(text, exclude=main._CONTENT_WORDS)
+    assert (hit or {}).get("name") == place

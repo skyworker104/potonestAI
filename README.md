@@ -274,6 +274,16 @@ AI 패널의 듣기 방식에서 **👋 헤이 포토**를 고르면, 부를 때
 - 화면이 꺼지면 안드로이드 크롬이 마이크를 끊으므로, 대기 중에는 화면을 켜 둡니다(아래 대시보드가 어둡게 대신함).
 - 측정 페이지: `/wakeword-poc.html` (감지율·오탐·CPU). 설계: `claudedocs/wake-word-voice-assistant-review.md`
 
+### 대화 기록 → 기능 개선 (이슈 #7)
+
+글자·음성·Gemini Live·폰 리모콘의 모든 대화를 태블릿 안 `data/convlog/convlog.db`에 남기고(외부 전송 없음, 사진은 안 남김),
+고칠 곳을 자동으로 표시합니다: 못 찾음 · 조건 완화 · 확신 낮음 · 지원 안 함 · 느림(5초+) · 다시 물음 · 너무 많음(1,000+).
+
+- **검토**: `/convlog.html`(설정 → 대화 기록 → 기록 보기) — 요약, 개선 후보 탭, 줄마다 👍 / 👎 / 📌 시험 케이스 + 메모
+- **보고서**: `python3 scripts/convlog-report.py --days 7` → 마크다운(이슈에 붙여 개선 과제로)
+- **API**: `/api/convlog/summary` · `/turns` · `/mark` · `/cases`(📌 → 회귀 시험 후보) · `/export`(JSONL)
+- **설정**: 끄기, 보관 기간(기본 180일 — 지나면 자동 삭제), 모두 지우기
+
 ### Gemini Live 음성 대화 (기본)
 
 설정 창에 **Gemini API 키**가 있으면, 깨운 뒤의 대화를 Gemini Live(`gemini-4-live`)가 음성↔음성으로 합니다.
@@ -350,6 +360,7 @@ frontend/
   commands.js  # 화면 조작 명령 실행(정규식 빠른 길과 서버 AI가 같이 씀)
   wakeword.js  # '헤이 포토' 감지(LiveKit WakeWord, 브라우저 WASM)
   live.js      # 깨운 뒤 Gemini Live 음성 대화(마이크·재생·execute 도구)
+  convlog.html # 대화 기록 검토(개선 후보·👍👎📌)
   dashboard.js # 대기 화면 대시보드(롤링·밝기·미사용 감지)
   presence.js  # 대시보드 카메라 사람 감지·주변 밝기(영상은 기기 안에서만)
   vendor/livekit-wakeword/  # 웨이크워드 브라우저 클라이언트(Apache-2.0)

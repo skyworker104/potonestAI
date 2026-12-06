@@ -444,6 +444,10 @@ async function openSettings() {
     $("#dash-autolight").checked = dc.autoLight;
     await fillDashAlbums(dc.album);
   }
+  // 대화 기록(이슈 #7) — 서버 설정
+  $("#convlog-enabled").checked = s.convlog_enabled !== false;
+  $("#convlog-days").value = s.convlog_days || 180;
+  $("#convlog-status").textContent = "";
   // 음성 대화 엔진 — 이 기기에 저장(live.js)
   if (window.PNLive) {
     const vc = PNLive.getConfig();
@@ -515,6 +519,8 @@ $("#settings-save").onclick = async () => {
     engine_mode: ($("input[name=engine_mode]:checked") || {}).value,
     openrouter_model: $("#or-model").value.trim() || undefined,
     gemini_model: $("#gm-model").value.trim() || undefined,
+    convlog_enabled: $("#convlog-enabled").checked,
+    convlog_days: Number($("#convlog-days").value) || 180,
   };
   const key = $("#or-key").value.trim();
   if (key) patch.openrouter_api_key = key; // 비어있으면 기존 키 유지
@@ -536,6 +542,14 @@ $("#settings-save").onclick = async () => {
   $("#settings-modal").hidden = true;
   pollStatus(); // 상태줄 엔진 라벨 즉시 갱신
   if (typeof speak === "function") speak("설정을 저장했어요.");
+};
+
+$("#convlog-clear").onclick = async () => {
+  const st = $("#convlog-status");
+  st.className = ""; st.textContent = "지우는 중…";
+  const r = await fetch("/api/convlog", { method: "DELETE" }).then((x) => x.json()).catch(() => ({}));
+  st.className = r.ok ? "ok" : "err";
+  st.textContent = r.ok ? "모두 지웠어요" : "지우지 못했어요";
 };
 
 /* ---------------- 시작 ---------------- */

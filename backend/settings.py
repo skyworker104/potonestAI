@@ -40,6 +40,8 @@ _DEFAULTS = {
     "gemini_api_key": "",
     "gemini_model": DEFAULT_GEMINI_MODEL,
     "takeout_keep_zip": True,
+    "convlog_enabled": True,   # 대화 기록(이슈 #7) — 태블릿 안에만
+    "convlog_days": 180,       # 보관 기간 — 지나면 자동 삭제
 }
 
 VALID_MODES = ("auto", "openrouter", "gemini", "local", "claude")
@@ -88,6 +90,10 @@ def save(patch: dict):
                 or DEFAULT_GEMINI_MODEL
         if "takeout_keep_zip" in patch:
             current["takeout_keep_zip"] = bool(patch["takeout_keep_zip"])
+        if "convlog_enabled" in patch:
+            current["convlog_enabled"] = bool(patch["convlog_enabled"])
+        if "convlog_days" in patch:
+            current["convlog_days"] = max(1, min(int(patch["convlog_days"] or 180), 3650))
         for key_field in ("openrouter_api_key", "gemini_api_key"):
             if key_field in patch:
                 key = patch[key_field]
@@ -130,4 +136,6 @@ def public(cfg=None):
         "gemini_key_masked": mask_key(gkey),
         "gemini_key_set": bool(gkey),
         "takeout_keep_zip": bool(cfg.get("takeout_keep_zip", True)),
+        "convlog_enabled": bool(cfg.get("convlog_enabled", True)),
+        "convlog_days": int(cfg.get("convlog_days", 180) or 180),
     }

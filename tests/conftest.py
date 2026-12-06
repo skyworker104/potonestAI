@@ -16,3 +16,11 @@ def _no_command_llm(monkeypatch):
     """
     from backend import commands
     monkeypatch.setattr(commands, "_complete", lambda msgs: (None, None))
+
+
+@pytest.fixture(autouse=True)
+def _convlog_tmp(tmp_path, monkeypatch):
+    """대화 기록(이슈 #7)이 시험 대화를 실제 data/convlog에 쌓지 않게 임시 파일로."""
+    from backend import convlog
+    monkeypatch.setattr(convlog, "DB_FILE", tmp_path / "convlog.db")
+    monkeypatch.setattr(convlog, "_prev", {})

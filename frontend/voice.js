@@ -49,6 +49,7 @@ async function sendToAI(message) {
       message,
       history: chatHistory.slice(-MAX_HISTORY_TURNS),
       session_id: SESSION_ID,
+      channel: utterChannel,   // 대화 기록(이슈 #7) — text | voice | live | phone
       // 검색 결과에서 골라 둔 사진 — "이 사진들 앨범으로 만들어줘"가 그것만 넣는다
       selected_ids: state.view === "search" ? [...state.selection] : [],
       // 지금 화면 — 서버가 '동작 같은 말'을 검색/동작/되묻기로 가를 때 참고한다
@@ -155,12 +156,12 @@ async function showHelp() {
 
   // 예시·스킬 칩 클릭 → 바로 검색
   wrap.querySelectorAll(".ex-chip").forEach((b) => {
-    b.onclick = () => handleUtterance(b.textContent);
+    b.onclick = () => handleUtterance(b.textContent, "text");
   });
   wrap.querySelectorAll(".skill-chip").forEach((c) => {
     c.onclick = (e) => {
       if (e.target.classList.contains("chip-x")) return;
-      handleUtterance(c.dataset.q);
+      handleUtterance(c.dataset.q, "text");
     };
   });
   wrap.querySelectorAll(".chip-x").forEach((x) => {
@@ -349,7 +350,9 @@ async function openAlbumByName(name) {
 
 /* from: "phone"이면 폰 리모콘에서 온 발화 — 처리 경로는 마이크와 완전히 같고
    말풍선에 출처만 표시한다. */
+let utterChannel = "text";   // 지금 처리 중인 말이 어디서 왔는지 — 대화 기록용
 function handleUtterance(text, from) {
+  utterChannel = from || "voice";
   // 말을 걸면 쓰는 중 — 대시보드는 닫고 그 명령의 화면으로 간다("대시보드 …"는 아래에서 처리)
   dashActivity();
   if (isDashboardOpen() && !/(대시보드|대기\s*화면)/.test(text)) closeDashboard();
@@ -791,7 +794,7 @@ async function liveExecute(utterance) {
   liveCapture = [];
   let data = null, said = "";
   try {
-    data = await handleUtterance(utterance);
+    data = await handleUtterance(utterance, "live");
     // 화면 명령은 따로 말로 답한다(앨범 열기처럼 비동기인 것도 있다) — 잠깐 기다려 모은다
     if (!data || data.intent === "action") {
       for (let i = 0; i < 15 && !liveCapture.length; i++) await new Promise((r) => setTimeout(r, 100));
@@ -1065,7 +1068,7 @@ $("#chat-form").onsubmit = (e) => {
   const text = input.value.trim();
   if (!text) return;
   input.value = "";
-  handleUtterance(text);
+  handleUtterance(text, "text");
 };
 
 addMsg("안녕하세요! 사진을 자연어로 찾고, 음성으로 앨범·슬라이드쇼까지 조작할 수 있는 PhotoNest AI입니다.", "ai");

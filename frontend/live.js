@@ -329,9 +329,11 @@
     if (s.ws && s.ws.readyState <= 1) { try { s.ws.close(1000); } catch (_) {} }
     if (s.turn.user || s.turn.ai || s.turn.tools.length) s.turns.push(s.turn);
     // 세션 요약 진단(태블릿 콘솔을 볼 수 없어서) — 대화 문장·지연·도구 시간
-    fetch("/api/wakeword/poc-result", { method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ result: { kind: "live-session", model: s.model || null, voice: getConfig().voice,
-        end: reason, total_ms: Math.round(performance.now() - s.t0), turns: s.turns, events: s.events } }) }).catch(() => {});
+    // 대화 기록(이슈 #7) — 사용자 말·AI 말·도구 호출·지연. 검색·명령 자체는 /api/chat이 따로 기록한다
+    fetch("/api/convlog/live", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session: typeof SESSION_ID !== "undefined" ? SESSION_ID : null,
+        model: s.model || null, voice: getConfig().voice, end: reason,
+        total_ms: Math.round(performance.now() - s.t0), turns: s.turns, events: s.events }) }).catch(() => {});
     s.hooks.onEnd?.(reason, s.heard);
   }
 

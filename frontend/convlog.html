@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>대화 기록</title>
+<!-- 대화 기록 검토 (이슈 #7) — 자동 표시된 개선 후보를 걸러 보고 👍👎📌·메모를 단다.
+     📌(시험 케이스)는 /api/convlog/cases로 모여 회귀 시험 후보가 된다. -->
+<style>
+  :root { --bg:#0f1117; --card:#181b24; --fg:#e8eaf0; --muted:#8b91a3; --accent:#4f8cff;
+          --ok:#3ecf8e; --warn:#f5a524; --bad:#ff6b6b; --line:rgba(139,145,163,.25); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system,"Noto Sans KR",sans-serif; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; } .sub { color:var(--muted); font-size:13px; margin:0 0 14px; }
+  .cards { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); margin-bottom:12px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:12px; }
+  .card b { display:block; font-size:22px; } .card span { color:var(--muted); font-size:12px; }
+  .bar { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:10px 0; }
+  .bar button, .bar select, .bar input { font:inherit; padding:7px 11px; border-radius:9px; border:1px solid var(--line);
+    background:#222736; color:var(--fg); }
+  .bar button[aria-pressed=true] { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .bar input { flex:1; min-width:140px; }
+  .turn { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:10px 12px; margin-bottom:8px; }
+  .turn .top { display:flex; gap:8px; flex-wrap:wrap; color:var(--muted); font-size:12px; }
+  .turn .msg { margin:4px 0 2px; } .turn .reply { color:#c9cede; font-size:14px; }
+  .flag { border-radius:6px; padding:0 6px; font-size:12px; background:rgba(245,165,36,.18); color:var(--warn); text-decoration:none; }
+  .acts { display:flex; gap:6px; margin-top:6px; flex-wrap:wrap; }
+  .acts button { font:inherit; font-size:13px; padding:4px 9px; border-radius:8px; border:1px solid var(--line); background:#222736; color:var(--fg); }
+  .acts button.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+  .acts input { flex:1; min-width:120px; font:inherit; font-size:13px; padding:4px 8px; border-radius:8px;
+    border:1px solid var(--line); background:#10131a; color:var(--fg); }
+  details { margin-top:4px; color:var(--muted); font-size:12px; }
+  .tops { display:grid; gap:10px; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); margin-bottom:12px; }
+  .tops ol { margin:4px 0 0; padding-left:20px; font-size:13px; } .empty { color:var(--muted); }
+</style>
+</head>
+<body>
+<h1>📒 대화 기록</h1>
+<p class="sub">글자·음성·Gemini Live·폰 리모콘의 대화가 이 태블릿 안에만 쌓여요. 노란 표시는 자동으로 찾은 개선 후보예요.
+  틀린 답엔 👎, 꼭 다시 확인할 말엔 📌(시험 케이스)를 달아 주세요.</p>
+
+<div class="bar">
+  <select id="days"><option value="1">오늘</option><option value="7" selected>7일</option><option value="30">30일</option><option value="180">180일</option></select>
+  <a href="/api/convlog/export?days=30" class="flag" style="padding:6px 10px" download>내보내기(JSONL)</a>
+</div>
+<div class="cards" id="cards"></div>
+<div class="tops" id="tops"></div>
+
+<div class="bar" id="tabs">
+  <button data-flag="any" aria-pressed="true">개선 후보</button>
+  <button data-flag="">전체</button>
+  <button data-flag="zero">못 찾음</button>
+  <button data-flag="unsupported">지원 안 함</button>
+  <button data-flag="rephrase">다시 물음</button>
+  <button data-flag="relaxed">조건 완화</button>
+  <button data-flag="many">너무 많음</button>
+  <button data-flag="slow">느림</button>
+  <button data-marked="any">표시한 것</button>
+</div>
+<div class="bar">
+  <select id="channel"><option value="">모든 경로</option><option value="text">⌨️ 글자</option><option value="voice">🎤 음성</option>
+    <option value="live">✨ Live</option><option value="phone">📱 폰</option></select>
+  <input id="q" type="search" placeholder="말·답에서 찾기">
+</div>
+<div id="list"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const FLAG_KO = { zero: "못 찾음", relaxed: "조건 완화", low_conf: "확신 낮음", unsupported: "지원 안 함",
+  slow: "느림", rephrase: "다시 물음", feedback: "교정", many: "너무 많음" };
+const CH = { text: "⌨️ 글자", voice: "🎤 음성", live: "✨ Live", phone: "📱 폰" };
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+let filter = { flag: "any", marked: "" };
+
+async function loadSummary() {
+  const s = await (await fetch(`/api/convlog/summary?days=${$("#days").value}`)).json();
+  const card = (v, t) => `<div class="card"><b>${v ?? "—"}</b><span>${t}</span></div>`;
+  $("#cards").innerHTML = card(s.turns, "대화") + card(s.flagged, "개선 후보")
+    + card(s.flags.zero, "못 찾음") + card(s.flags.unsupported, "지원 안 함") + card(s.flags.rephrase, "다시 물음")
+    + card(s.ms_median != null ? (s.ms_median / 1000).toFixed(1) + "초" : null, "처리 시간 중앙값")
+    + card(s.live.sessions, `Live 대화 (도구 ${s.live.tools}회)`)
+    + card(Object.entries(s.by_channel).map(([k, v]) => `${(CH[k] || k).split(" ")[0]}${v}`).join(" ") || null, "경로별");
+  const block = (title, list) => `<div class="card"><span>${title}</span>${list.length
+    ? `<ol>${list.map((x) => `<li>${esc(x.message)} <span>×${x.count}</span></li>`).join("")}</ol>` : `<p class="empty">없음</p>`}</div>`;
+  $("#tops").innerHTML = block("자주 못 찾는 말", s.top.zero) + block("지원 안 하는 요청", s.top.unsupported)
+    + block("다시 물은 말", s.top.rephrase) + block("너무 많이 나온 말", s.top.many);
+}
+
+async function loadList() {
+  const p = new URLSearchParams({ days: $("#days").value, flag: filter.flag || "", marked: filter.marked || "",
+    channel: $("#channel").value, q: $("#q").value.trim(), limit: 300 });
+  const { turns } = await (await fetch(`/api/convlog/turns?${p}`)).json();
+  $("#list").innerHTML = turns.length ? "" : `<p class="empty">기록이 없어요.</p>`;
+  for (const t of turns) {
+    const el = document.createElement("div");
+    el.className = "turn";
+    el.innerHTML = `<div class="top"><span>${esc(t.ts.replace("T", " "))}</span><span>${CH[t.channel] || esc(t.channel)}</span>
+        <span>${esc(t.intent || "")}${t.action ? " · " + esc(t.action) : ""}</span>
+        <span>${t.result_count != null ? `${t.photos}장/${t.videos}개` : ""}</span><span>${(t.ms / 1000).toFixed(1)}초</span>
+        ${t.flags.map((f) => `<span class="flag">${FLAG_KO[f] || f}</span>`).join("")}</div>
+      <div class="msg">🧑 ${esc(t.message)}</div><div class="reply">🤖 ${esc(t.reply) || "<i>(빈 답)</i>"}</div>
+      ${(t.explanation || []).length ? `<details><summary>해석</summary>${t.explanation.map(esc).join("<br>")}</details>` : ""}
+      <div class="acts">
+        <button data-l="good" class="${t.mark === "good" ? "on" : ""}">👍</button>
+        <button data-l="bad" class="${t.mark === "bad" ? "on" : ""}">👎</button>
+        <button data-l="case" class="${t.mark === "case" ? "on" : ""}">📌 시험 케이스</button>
+        <input placeholder="메모(무엇이 틀렸나·기대한 답)" value="${esc(t.mark_note)}">
+      </div>`;
+    const note = el.querySelector("input");
+    el.querySelectorAll("button[data-l]").forEach((b) => {
+      b.onclick = async () => {
+        const on = b.classList.contains("on");
+        await fetch("/api/convlog/mark", { method: "POST", headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ turn_id: t.id, label: on ? null : b.dataset.l, note: note.value || null }) });
+        el.querySelectorAll("button[data-l]").forEach((x) => x.classList.toggle("on", !on && x === b));
+        t.mark = on ? null : b.dataset.l;
+      };
+    });
+    note.onchange = () => t.mark && fetch("/api/convlog/mark", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ turn_id: t.id, label: t.mark, note: note.value || null }) });
+    $("#list").appendChild(el);
+  }
+}
+
+$("#tabs").onclick = (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  $("#tabs").querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+  filter = { flag: b.dataset.flag ?? "", marked: b.dataset.marked || "" };
+  loadList();
+};
+$("#days").onchange = () => { loadSummary(); loadList(); };
+$("#channel").onchange = loadList;
+let qt; $("#q").oninput = () => { clearTimeout(qt); qt = setTimeout(loadList, 300); };
+loadSummary(); loadList();
+</script>
+</body>
+</html>

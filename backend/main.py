@@ -1,6 +1,7 @@
 """PhotoNest AI — 로컬 구글포토: 대화형 검색 + 타임라인/앨범/지도/휴지통 서버."""
 import os
 import re
+import time
 import threading
 from collections import OrderedDict
 from pathlib import Path
@@ -12,7 +13,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import (appdist, cleanup, commands, dashboard, db, immich, indexer, llm, playback,
-               query_frame, remote, search, storage, takeout, upload, voice_live, wakeword)
+               query_frame, remote, search, storage, takeout, upload, voice_live, wakeword, convlog)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -25,6 +26,7 @@ app.include_router(remote.router)
 app.include_router(takeout.router)
 app.include_router(wakeword.router)
 app.include_router(voice_live.router)
+app.include_router(convlog.router)
 app.include_router(dashboard.router)
 # Immich 공식 앱 호환 계층 — /immich/api 아래에 따로 붙는다 (경로 충돌 방지).
 # 앱은 /.well-known/immich을 보고 그 주소를 찾아간다 (backend/immich/__init__.py).
@@ -50,6 +52,8 @@ class ChatRequest(BaseModel):
     # 지금 화면 — 음성 명령 분류(commands.route)가 참고한다
     # {view, album(열린 앨범 이름), lightbox, slideshow, count}
     screen: Optional[dict] = None
+    # 어디서 온 말인지 — 대화 기록(이슈 #7)용: text | voice | live | phone
+    channel: Optional[str] = None
 
 
 class AlbumCreate(BaseModel):
@@ -88,6 +92,8 @@ class SettingsUpdate(BaseModel):
     gemini_api_key: Optional[str] = None
     gemini_model: Optional[str] = None
     takeout_keep_zip: Optional[bool] = None
+    convlog_enabled: Optional[bool] = None
+    convlog_days: Optional[int] = None
 
 
 class EngineTest(BaseModel):
@@ -752,6 +758,14 @@ def _run_search(message, *, search_text, bbox, place, date_from, date_to,
 
 @app.post("/api/chat")
 def chat(req: ChatRequest):
+    # 모든 대화를 기록한다(이슈 #7) — 기능 개선 데이터. 기록 실패는 답에 영향 없음
+    t0 = time.monotonic()
+    out = _chat(req)
+    convlog.log_turn(req, out, (time.monotonic() - t0) * 1000)
+    return out
+
+
+def _chat(req: ChatRequest):
     from . import landmarks, skills, places
 
     history = [{"role": t.role, "content": t.content} for t in (req.history or [])]
@@ -1627,6 +1641,12 @@ def wakeword_poc():
 def live_poc():
     # 음성 대화(Gemini Live) 측정 페이지 — 이슈 #1 3단계
     return HTMLResponse(_stamped_index("live-poc.html"), headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/convlog.html", response_class=HTMLResponse)
+def convlog_page():
+    # 대화 기록 검토 페이지 — 이슈 #7
+    return HTMLResponse(_stamped_index("convlog.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.websocket("/{path:path}")

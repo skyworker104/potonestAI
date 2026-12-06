@@ -179,6 +179,19 @@
     </div>
 
     <div class="settings-group">
+      <label class="settings-label">🎙️ 「헤이 포토」 음성 대화 <small>(이 기기에만 저장)</small></label>
+      <div class="dash-cfg">
+        <div class="dash-src">
+          <span>대화 엔진</span>
+          <label><input type="radio" name="voice-engine" value="live"> Gemini Live (자연스러운 대화)</label>
+          <label><input type="radio" name="voice-engine" value="browser"> 브라우저 음성 인식</label>
+        </div>
+        <label>목소리 <select id="voice-name"></select></label>
+        <p class="settings-hint" id="voice-engine-hint">Gemini Live: 깨운 뒤 말소리를 Google로 보내 실시간으로 대화해요(위 Gemini API 키 필요, 무료 등급). 연결이 안 되면 자동으로 브라우저 음성 인식을 써요. 대기 중 소리는 지금처럼 이 기기 안에서만 들어요.</p>
+      </div>
+    </div>
+
+    <div class="settings-group">
       <label class="settings-label">🕰️ 대기 화면 대시보드 <small>(이 기기에만 저장)</small></label>
       <div class="dash-cfg">
         <label>안 쓰면 <input id="dash-idle" type="number" min="1" max="120" inputmode="numeric"> 분 뒤 열기</label>
@@ -233,13 +246,14 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="https://unpkg.com/leaflet.markercluster@1.5.3/dist/leaflet.markercluster.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
-<script src="app.js?v=23"></script>
+<script src="app.js?v=24"></script>
 <script src="views.js?v=20"></script>
 <script src="lightbox.js?v=25"></script>
 <script src="commands.js?v=1"></script>
 <script src="dashboard.js?v=1"></script>
 <script src="presence.js?v=1"></script>
-<script src="voice.js?v=26"></script>
+<script src="live.js?v=1"></script>
+<script src="voice.js?v=27"></script>
 <script src="remote.js?v=1"></script>
 <script type="module" src="wakeword.js?v=1"></script>
 </body>

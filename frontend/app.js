@@ -444,6 +444,13 @@ async function openSettings() {
     $("#dash-autolight").checked = dc.autoLight;
     await fillDashAlbums(dc.album);
   }
+  // 음성 대화 엔진 — 이 기기에 저장(live.js)
+  if (window.PNLive) {
+    const vc = PNLive.getConfig();
+    const eng = $(`input[name=voice-engine][value="${vc.engine}"]`);
+    if (eng) eng.checked = true;
+    $("#voice-name").innerHTML = PNLive.VOICES.map((v) => `<option${v === vc.voice ? " selected" : ""}>${v}</option>`).join("");
+  }
   syncSettingsUI();
   $("#settings-modal").hidden = false;
 }
@@ -520,7 +527,11 @@ $("#settings-save").onclick = async () => {
       camera: $("#dash-camera").checked, autoLight: $("#dash-autolight").checked,
     });
   }
+  if (window.PNLive) {
+    PNLive.setConfig({ engine: ($("input[name=voice-engine]:checked") || {}).value, voice: $("#voice-name").value });
+  }
   const r = await api.post("/api/settings", patch);
+  if (window.PNLive) PNLive.checkAvailable();   // 방금 Gemini 키를 넣었을 수 있다
   if (r.error) { $("#or-test-status").className = "err"; $("#or-test-status").textContent = r.error; return; }
   $("#settings-modal").hidden = true;
   pollStatus(); // 상태줄 엔진 라벨 즉시 갱신

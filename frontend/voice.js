@@ -66,7 +66,7 @@ async function sendToAI(message) {
       chatHistory.push({ role: "assistant", content: `(동작: ${data.action})` });
       runCommand(data.action, data.params || {});
       if (data.reply) speak(data.reply); // 예: 인물을 못 찾아 목록을 연 경우의 안내
-      return;
+      return data;
     }
     const aiMsg = addMsg(data.reply, "ai");
     // 검색을 어떻게 해석했는지 (날짜·장소·내용·뺀 말) — 화면에만, 음성으로는 안 읽는다
@@ -107,11 +107,13 @@ async function sendToAI(message) {
       switchView("search", { items: data.results, query: message });
     }
     speak(data.reply);
+    return data;   // 음성 대화(Gemini Live)의 execute 도구가 결과 수·종류를 돌려준다
   } catch (e) {
     thinking.remove();
     const msg = "서버와 통신할 수 없어요. 잠시 후 다시 시도해 주세요.";
     addMsg(msg, "ai");
     speak(msg);
+    return null;
   }
 }
 
@@ -358,7 +360,7 @@ function handleUtterance(text, from) {
     b.textContent = "📱 폰";
     msg.appendChild(b);
   }
-  if (!tryUICommand(text)) sendToAI(text);
+  return tryUICommand(text) ? null : sendToAI(text);   // 서버로 갔으면 그 결과(Promise)
 }
 
 /* ---------------- 음성 인식 (STT) ---------------- */
@@ -544,6 +546,8 @@ let currentUtterance = null;
 let speakWatch = null;
 
 function speak(text) {
+  // Gemini Live 대화 중엔 Gemini가 말한다 — 브라우저 음성은 내지 않고 문구만 모아 도구 결과로 돌려준다
+  if (window.PNLive && PNLive.active) { if (liveCapture) liveCapture.push(text); return; }
   if (!("speechSynthesis" in window)) return;
   wakeOnSpeakStart(text);
   speaking = true; // onstart보다 먼저 설정해 인식 자동 재시작과의 경쟁 방지
@@ -738,6 +742,7 @@ async function disarmWake() {
   document.removeEventListener("pointerdown", armWake, { capture: true });
   setWakeState("off", "");
   if (recognizing) { try { recog.abort(); } catch (_) {} }
+  if (window.PNLive && PNLive.active) { liveStopping = true; PNLive.stop("off"); liveStopping = false; }
   duckSlideshow(false);
   releaseWakeScreenLock();
   if (window.PNWake) await PNWake.disarm();
@@ -756,6 +761,12 @@ function onWakeDetected() {
   wakeHeard = false;
   duckSlideshow(true);
   chime("wake");
+  if (window.PNLive && PNLive.enabled()) { startLive(); return; }   // 3단계: Gemini Live 대화
+  wakeGreet();
+}
+
+// 브라우저 방식의 인사 — Live를 안 쓰거나 Live 연결에 실패했을 때
+function wakeGreet() {
   if (!("speechSynthesis" in window)) { wakeListen(); return; }
   // 목소리로 대답한 뒤 듣기 시작 — 인사가 인식에 섞이지 않게 말이 끝난 다음에 마이크를 연다.
   // 안드로이드는 마이크를 쓰는 동안 오디오를 통화 모드로 돌린다. 웨이크워드 마이크를 막 놓은
@@ -767,6 +778,58 @@ function onWakeDetected() {
     wakeNextReturn = "listen";
     speak("네, 말씀하세요.");
   }, WAKE_GREET_DELAY_MS);
+}
+
+/* ---------------- 음성 대화 엔진: Gemini Live (이슈 #1 3단계 2번) ----------------
+   깨어난 뒤 대화를 live.js(PNLive)에 맡긴다. 사진·화면 요청은 Gemini가 execute 도구로 넘기고, 여기서
+   지금의 handleUtterance 경로(명령 목록·검색)로 실행한다. 그동안 speak()는 소리 대신 문구를 모은다.
+   연결에 실패하면 이번 깨움은 브라우저 방식(인사 → 음성 인식)으로 이어 간다. */
+let liveCapture = null;    // execute 실행 중 speak()로 나온 문구
+let liveStopping = false;  // backToStandby가 직접 끝내는 중 — onEnd에서 또 대기 복귀하지 않게
+
+async function liveExecute(utterance) {
+  liveCapture = [];
+  let data = null, said = "";
+  try {
+    data = await handleUtterance(utterance);
+    // 화면 명령은 따로 말로 답한다(앨범 열기처럼 비동기인 것도 있다) — 잠깐 기다려 모은다
+    if (!data || data.intent === "action") {
+      for (let i = 0; i < 15 && !liveCapture.length; i++) await new Promise((r) => setTimeout(r, 100));
+    }
+  } finally {
+    said = (liveCapture || []).join(" ");
+    liveCapture = null;
+  }
+  const results = (data && data.results) || [];
+  const videos = results.filter((r) => r.type === "video").length;
+  return {
+    reply: (data && data.reply) || said || (data && data.intent === "action" ? "화면에서 실행했어요." : ""),
+    count: data ? results.length : null, photos: results.length - videos, videos,
+    intent: (data && data.intent) || (said ? "action" : null),
+  };
+}
+
+function startLive() {
+  clearTimeout(wakeTimer);
+  setWakeState("listening", "연결 중… 말씀하셔도 돼요");
+  PNLive.start({
+    onListening: () => { chime("listen"); if (wakeState === "listening") setWakeState("listening", "듣고 있어요 — 말씀하세요"); },
+    onUser: (t) => { wakeHeard = true; dashActivity(); if (wakeState !== "thinking") setWakeState("listening", t); },
+    onTool: (u) => setWakeState("thinking", u),
+    onAiStart: () => setWakeState("speaking", ""),
+    onAi: (t) => { if (wakeState === "speaking") setWakeState("speaking", t); },
+    onAiDone: () => { if (wakeState === "speaking") setWakeState("listening", ""); },
+    execute: liveExecute,
+    onEnd: (reason, heard) => {
+      if (reason === "fail" || liveStopping) return;   // 실패는 아래 catch가 대체한다
+      wakeHeard = wakeHeard || heard;
+      backToStandby();
+    },
+  }).catch((e) => {
+    console.warn("Gemini Live 연결 실패 — 브라우저 방식으로", e);
+    if (!["listening", "thinking", "speaking"].includes(wakeState)) return;   // 그새 끝남
+    wakeGreet();
+  });
 }
 
 // 명령을 받았다는 짧은 확인 — 결과 음성이 오면 끊기고 그 답으로 바뀐다
@@ -923,6 +986,7 @@ function wakeOnSpeakEnd() {
 async function backToStandby() {
   if (wakeState === "off") return;
   clearTimeout(wakeTimer);
+  if (window.PNLive && PNLive.active) { liveStopping = true; PNLive.stop("user"); liveStopping = false; }
   if (recognizing) { try { recog.abort(); } catch (_) {} }
   const talked = wakeHeard;
   wakeHeard = false;

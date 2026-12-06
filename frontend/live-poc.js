@@ -8,11 +8,31 @@ const $ = (id) => document.getElementById(id);
 const IN_RATE = 16000, OUT_RATE = 24000, CHUNK = 1600;   // 100ms씩 보낸다
 const VOICE_RMS = 0.02;                                   // 이보다 크면 '말하는 중'(말 끝 시각 계산용)
 
-const SYSTEM = `너는 가정용 사진 앱 PhotoNest의 음성 비서다. 한국어로 짧게(한두 문장) 말한다.
+// 1차 측정(2026-12-06)에서 고친 점: 앨범 '쿤'을 "Kunny"로 받아 적어 조건이 빠짐 → 실제 이름 목록을
+// 준다 / 도구가 빈 답을 주자 "확인 중"이라며 여러 턴 지어냄 → 도구 결과만 말하고 진행 중이라 하지 않기 /
+// 검색 3~6초 동안 조용함 → 도구 부르기 전에 짧게 "찾아볼게요"
+function buildSystem(albums, persons) {
+  return `너는 가정용 사진 앱 PhotoNest의 음성 비서다. 한국어로 짧게(한두 문장) 말한다.
 사진 찾기·보기·앨범·슬라이드쇼·대시보드·설정처럼 사진이나 화면에 관한 요청은 반드시 execute 도구에
-사용자의 말을 그대로(앞뒤 대화로 보충해 완전한 한 문장으로) 넘기고, 돌아온 reply를 바탕으로 답한다.
-"아니 작년 거"처럼 이어 말하면 앞 요청과 합쳐 "작년 바다 사진 찾아줘"처럼 완전한 문장으로 넘긴다.
-도구 결과에 없는 사진 정보는 지어내지 않는다. 사진과 관계없는 잡담은 도구 없이 짧게 답한다.`;
+사용자의 말을 넘기고, 돌아온 reply를 바탕으로 답한다. 도구를 부르기 직전에 "찾아볼게요", "네, 열게요"처럼
+아주 짧게 먼저 말한다.
+- "아니 작년 거", "거기서 몇 장이야?"처럼 이어 말하면 앞 요청과 합쳐 완전한 한 문장으로 넘긴다.
+- 앨범·인물 이름은 아래 목록의 표기 그대로 쓴다(영어로 바꾸지 않는다). 비슷하게 들리면 목록의 이름으로 고친다.
+- reply에 나온 조건과 숫자만 말한다. reply에 없는 조건(예: 인물이 하나만 적용됨)을 적용됐다고 말하지 않는다.
+- 도구가 끝나면 작업은 끝난 것이다. "확인 중", "기다려 주세요"라고 하지 않는다. reply가 비어 있으면
+  "그건 아직 음성으로 할 수 없어요"라고 말한다.
+- 사진과 관계없는 잡담은 도구 없이 짧게 답한다.
+앨범: ${albums.join(", ") || "(없음)"}
+인물: ${persons.join(", ") || "(없음)"}`;
+}
+
+async function names(url, key) {
+  try {
+    const d = await (await fetch(url)).json();
+    const list = Array.isArray(d) ? d : (d[key] || []);
+    return list.map((x) => x.name).filter(Boolean).slice(0, 300);
+  } catch { return []; }
+}
 
 const TOOLS = [{ functionDeclarations: [{
   name: "execute",
@@ -117,17 +137,20 @@ function stopPlayback() { for (const s of sources) { try { s.stop(); } catch { /
 // ---------- 도구 ----------
 async function runTool(call) {
   const t0 = now(), utterance = call.args?.utterance || "";
-  let reply = "", count = null;
+  let reply = "", count = null, intent = null;
   try {
     const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: utterance, history: [], session_id: "live-poc" }) });
     const d = await r.json();
-    reply = d.reply || ""; count = (d.results || []).length;
+    intent = d.intent || null; count = (d.results || []).length;
+    // 화면 동작(대시보드·앨범 열기 등)은 답이 비어 온다 — 측정 페이지는 화면을 바꾸지 않으므로 그렇게 알린다
+    reply = d.reply || (intent === "action" ? "(측정 페이지라 화면 동작은 실행하지 않았어요)" : "");
   } catch (e) { reply = "실행하지 못했어요: " + e.message; }
   const ms = Math.round(now() - t0);
-  curTurn().tools.push({ utterance, reply, count, ms }); drawTurn(curTurn());
+  curTurn().tools.push({ utterance, reply, count, intent, ms }); drawTurn(curTurn());
   toolSentAt = now();
-  ws?.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response: { reply, count } }] } }));
+  ws?.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: call.id, name: call.name,
+    response: { reply: reply || "(빈 답 — 지원하지 않는 요청)", count, intent } }] } }));
 }
 
 // ---------- 서버 메시지 ----------
@@ -146,7 +169,11 @@ function onMessage(msg) {
   for (const p of sc.modelTurn?.parts || []) {
     if (!p.inlineData?.data) continue;
     const t = curTurn();
-    if (t.first_audio_ms == null && lastVoiceAt) t.first_audio_ms = Math.round(now() - lastVoiceAt);
+    // 150ms 미만은 말 끝이 아니라 에코·잔향을 '말'로 잡은 값 — 지연 통계에서 뺀다(1차 측정에 3·13ms가 섞임)
+    if (t.first_audio_ms == null && lastVoiceAt) {
+      const ms = Math.round(now() - lastVoiceAt);
+      t.first_audio_ms = ms >= 150 ? ms : null;
+    }
     if (toolSentAt && t.tool_to_audio_ms == null && t.tools.length) t.tool_to_audio_ms = Math.round(now() - toolSentAt);
     playChunk(p.inlineData.data);
   }
@@ -157,7 +184,10 @@ function onMessage(msg) {
 // ---------- 연결 ----------
 async function connect() {
   $("connect").disabled = true; status("토큰 받는 중…");
+  // 연결마다 새 기록 — 1차 측정에선 저장할 때마다 이전 대화가 누적돼 같은 턴이 세 번 저장됐다
+  session.turns = []; session.errors = []; $("log").innerHTML = ""; render();
   try {
+    const [albums, persons] = await Promise.all([names("/api/albums", "albums"), names("/api/persons", "persons")]);
     const t0 = now();
     const r = await fetch("/api/voice/live-token", { method: "POST" });
     const tok = await r.json();
@@ -181,10 +211,12 @@ async function connect() {
       model: `models/${$("model").value}`,
       generationConfig: { responseModalities: ["AUDIO"], speechConfig: {
         voiceConfig: { prebuiltVoiceConfig: { voiceName: $("voice").value } }, languageCode: "ko-KR" } },
-      systemInstruction: { parts: [{ text: SYSTEM }] },
+      systemInstruction: { parts: [{ text: buildSystem(albums, persons) }] },
       tools: TOOLS,
       inputAudioTranscription: {}, outputAudioTranscription: {},
-      realtimeInputConfig: { automaticActivityDetection: { disabled: false, silenceDurationMs: 600 } },
+      // 1차 측정: 600ms면 "작년에 그 저기…"처럼 머뭇거리는 사이에 말을 끊었다 → 기본 1200ms, 끝 감지 둔하게
+      realtimeInputConfig: { automaticActivityDetection: { disabled: false,
+        silenceDurationMs: Number($("silence").value), endOfSpeechSensitivity: "END_SENSITIVITY_LOW" } },
     } }));
     ws.onmessage = async (e) => {
       const text = typeof e.data === "string" ? e.data : await e.data.text();
@@ -214,7 +246,8 @@ function cleanup() {
 async function save() {
   const lats = session.turns.map((t) => t.first_audio_ms).filter((v) => v != null);
   const result = {
-    kind: "live", model: $("model").value, voice: $("voice").value, duck: $("duck").checked,
+    kind: "live", v: 2, model: $("model").value, voice: $("voice").value, duck: $("duck").checked,
+    silence_ms: Number($("silence").value),
     token_ms: $("s-token").textContent, setup_ms: $("s-setup").textContent,
     turns: session.turns.map(({ el, ...t }) => t), errors: session.errors,
     latency_ms: lats.length ? { min: Math.min(...lats), max: Math.max(...lats),

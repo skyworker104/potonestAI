@@ -56,7 +56,13 @@
       <option value="Aoede">Aoede</option>
       <option value="Charon">Charon</option>
     </select>
-    <label class="check"><input type="checkbox" id="duck" checked> AI가 말하는 동안 마이크 보내지 않기(에코 방지)</label>
+    <label for="silence">말 끝 판단(조용한 시간)</label>
+    <select id="silence">
+      <option value="800">0.8초 — 빠름</option>
+      <option value="1200" selected>1.2초 — 보통(머뭇거려도 기다림)</option>
+      <option value="1800">1.8초 — 느긋함</option>
+    </select>
+    <label class="check"><input type="checkbox" id="duck"> AI가 말하는 동안 마이크 끄기 — 끄면(체크 해제) 말로 끼어들 수 있음, 켜면 에코 방지</label>
     <div class="row">
       <button class="primary" id="connect">연결</button>
       <button id="hangup" disabled>끊기</button>
@@ -84,6 +90,6 @@
   <div id="log"></div>
 </div>
 
-<script type="module" src="live-poc.js?v=1"></script>
+<script type="module" src="live-poc.js?v=2"></script>
 </body>
 </html>

@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import (appdist, cleanup, commands, dashboard, db, immich, indexer, llm, playback,
-               query_frame, remote, search, storage, takeout, upload, wakeword)
+               query_frame, remote, search, storage, takeout, upload, voice_live, wakeword)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -24,6 +24,7 @@ app.include_router(appdist.router)
 app.include_router(remote.router)
 app.include_router(takeout.router)
 app.include_router(wakeword.router)
+app.include_router(voice_live.router)
 app.include_router(dashboard.router)
 # Immich 공식 앱 호환 계층 — /immich/api 아래에 따로 붙는다 (경로 충돌 방지).
 # 앱은 /.well-known/immich을 보고 그 주소를 찾아간다 (backend/immich/__init__.py).
@@ -1594,6 +1595,12 @@ def index():
 def wakeword_poc():
     # 측정 페이지도 같은 방식 — 태블릿이 예전 측정 스크립트를 캐시에서 써서 새 항목이 빠졌다
     return HTMLResponse(_stamped_index("wakeword-poc.html"), headers={"Cache-Control": "no-cache"})
+
+
+@app.get("/live-poc.html", response_class=HTMLResponse)
+def live_poc():
+    # 음성 대화(Gemini Live) 측정 페이지 — 이슈 #1 3단계
+    return HTMLResponse(_stamped_index("live-poc.html"), headers={"Cache-Control": "no-cache"})
 
 
 @app.websocket("/{path:path}")

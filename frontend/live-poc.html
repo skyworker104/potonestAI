@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>음성 대화 측정</title>
+<!-- Gemini Live 측정 페이지 (이슈 #1 3단계 1번) — 태블릿에서 한국어 음성 대화 품질·응답 지연·
+     도구 호출(지금의 검색·명령)을 잰다. 결과는 data/wakeword/poc-results.jsonl에 kind:"live"로 남는다. -->
+<style>
+  :root { --bg:#0f1117; --card:#181b24; --fg:#e8eaf0; --muted:#8b91a3; --accent:#4f8cff;
+          --ok:#3ecf8e; --warn:#f5a524; --bad:#ff6b6b; --line:rgba(139,145,163,.25); }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg);
+         font:15px/1.5 -apple-system,"Noto Sans KR",sans-serif; padding:16px; }
+  h1 { font-size:20px; margin:0 0 4px; }
+  .sub { color:var(--muted); font-size:13px; margin:0 0 16px; }
+  .grid { display:grid; gap:12px; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:12px; padding:14px; }
+  .card h2 { font-size:15px; margin:0 0 10px; }
+  label { display:block; font-size:13px; color:var(--muted); margin:8px 0 4px; }
+  select { width:100%; padding:8px; border-radius:8px; border:1px solid var(--line);
+           background:#10131a; color:var(--fg); font:inherit; }
+  .check { display:flex; gap:8px; align-items:center; color:var(--fg); }
+  button { font:inherit; padding:10px 14px; border-radius:10px; border:1px solid var(--line);
+           background:#222736; color:var(--fg); cursor:pointer; }
+  button.primary { background:var(--accent); border-color:var(--accent); color:#fff; }
+  button:disabled { opacity:.45; cursor:default; }
+  .row { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+  .meter { height:14px; background:#10131a; border-radius:7px; overflow:hidden; }
+  .meter > div { height:100%; width:0; background:var(--ok); transition:width .08s; }
+  .stats { display:grid; grid-template-columns:auto 1fr; gap:4px 12px; font-size:14px; margin:0; }
+  .stats dt { color:var(--muted); }
+  #status { font-weight:600; }
+  #status.ok { color:var(--ok); } #status.warn { color:var(--warn); } #status.bad { color:var(--bad); }
+  #log { max-height:52vh; overflow-y:auto; font-size:14px; }
+  .turn { border-top:1px solid var(--line); padding:8px 0; }
+  .turn .u { color:#cfe0ff; } .turn .a { color:var(--fg); } .turn .m { color:var(--muted); font-size:12px; }
+  .turn .t { color:var(--warn); font-size:13px; }
+</style>
+</head>
+<body>
+<h1>음성 대화 측정 (Gemini Live)</h1>
+<p class="sub">연결한 뒤 평소처럼 말해 보세요 — "쿤이 앨범에서 바다 사진 찾아줘", "아니 작년 거", "대시보드 보여줘".
+  응답 지연(말 끝 → 첫 소리)과 인식 문장이 기록됩니다. 끝나면 <b>결과 저장</b>.</p>
+
+<div class="grid">
+  <div class="card">
+    <h2>설정</h2>
+    <label for="model">모델</label>
+    <select id="model"></select>
+    <label for="voice">목소리</label>
+    <select id="voice">
+      <option value="Kore">Kore (차분)</option>
+      <option value="Zephyr">Zephyr (밝음, 기본)</option>
+      <option value="Puck">Puck</option>
+      <option value="Aoede">Aoede</option>
+      <option value="Charon">Charon</option>
+    </select>
+    <label class="check"><input type="checkbox" id="duck" checked> AI가 말하는 동안 마이크 보내지 않기(에코 방지)</label>
+    <div class="row">
+      <button class="primary" id="connect">연결</button>
+      <button id="hangup" disabled>끊기</button>
+      <button id="save" disabled>결과 저장</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>상태</h2>
+    <p id="status">대기</p>
+    <label>마이크</label>
+    <div class="meter"><div id="mic"></div></div>
+    <dl class="stats" style="margin-top:10px">
+      <dt>토큰 발급</dt><dd id="s-token">—</dd>
+      <dt>연결·준비</dt><dd id="s-setup">—</dd>
+      <dt>턴 수</dt><dd id="s-turns">0</dd>
+      <dt>응답 지연 중앙값</dt><dd id="s-lat">—</dd>
+      <dt>도구 호출</dt><dd id="s-tool">—</dd>
+    </dl>
+  </div>
+</div>
+
+<div class="card" style="margin-top:12px">
+  <h2>대화 기록</h2>
+  <div id="log"></div>
+</div>
+
+<script type="module" src="live-poc.js?v=1"></script>
+</body>
+</html>

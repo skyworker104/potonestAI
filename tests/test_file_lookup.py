@@ -105,3 +105,26 @@ def test_exists_question_none(chat):
     chat.found["ids"] = []
     out = chat("2023년 5월 5일 사진 있어?")
     assert out["reply"] == "'2023년 5월 5일' 찍은 사진은 없어요."
+
+
+# ---------- 동영상 답변 문구 (Gemini Live 실측 2026-12-06) ----------
+# "사진 내용으로… 26장이에요"라고 답하자 Live 모델이 사진으로 알아듣고 "동영상은 못 찾았어요"라고 지어냈다.
+@pytest.mark.parametrize("reply, want", [
+    ("'피아노 치고 있는'을 사진 내용으로 보고 찾았어요. 모두 19장이에요.",
+     "동영상 중에서 '피아노 치고 있는'을 내용으로 보고 찾았어요. 모두 19개예요."),
+    ("'고양이'를 사진 내용으로 보고 찾은 사진은 모두 60장이 넘어요.",
+     "'고양이'를 내용으로 보고 찾은 동영상은 모두 60개가 넘어요."),
+])
+def test_video_wording(reply, want):
+    assert main._video_wording(reply) == want
+
+
+def test_person_video_explains_no_face_index(chat, monkeypatch):
+    # 동영상은 얼굴 인식을 하지 않아 인물+동영상은 늘 0개 — "없다"가 아니라 이유를 말한다
+    monkeypatch.setattr(db, "match_person_name",
+                        lambda m: {"id": 1, "name": "윤예소"} if "윤예소" in m else None)
+    monkeypatch.setattr(llm, "parse", lambda *a, **k: {"intent": "search"})   # 인물 문장은 AI 해석을 거친다
+    chat.found["ids"] = []
+    out = chat("윤예소 동영상 보여줘")
+    assert out["reply"].startswith(
+        "동영상은 아직 얼굴 인식을 하지 않아서 '윤예소'님이 나온 동영상은 찾을 수 없어요.")

@@ -428,6 +428,25 @@ def _quoted_obj(word):
     return f"'{word}'{josa}"
 
 
+_VIDEO_WORDS = [
+    (re.compile(r"(\d[\d,]*)장이에요"), r"\1개예요"),
+    (re.compile(r"(\d[\d,]*)장이 넘어요"), r"\1개가 넘어요"),
+    (re.compile(r"(\d[\d,]*)장을"), r"\1개를"),
+    (re.compile(r"(\d[\d,]*)장"), r"\1개"),
+    (re.compile(r"사진 내용으로"), "내용으로"),
+    (re.compile(r"(맞는|찾은|나온) 사진"), r"\1 동영상"),
+    (re.compile(r"사진(은|이) 없어요"), r"동영상\1 없어요"),
+]
+
+
+def _video_wording(reply):
+    """동영상만 찾았을 때 답을 '동영상 N개'로 — "사진 내용으로… 26장이에요"라고 하면 듣는 사람(과
+    Gemini Live)이 사진으로 알아듣고 "동영상은 못 찾았어요"라고 지어냈다(실측 2026-12-06)."""
+    for pat, rep in _VIDEO_WORDS:
+        reply = pat.sub(rep, reply)
+    return reply if "동영상" in reply else "동영상 중에서 " + reply
+
+
 def _interpretation(place, place_text, search_text):
     """검색을 어떻게 해석했는지 — "'지리산'을 장소(GPS 반경 약 12km)로 보고".
 
@@ -686,6 +705,13 @@ def _run_search(message, *, search_text, bbox, place, date_from, date_to,
     if low_conf and n:
         reply += (f" 다만 '{search_text}'와 확실히 일치하는 사진은 없어서,"
                   " 비슷해 보이는 사진이라 정확하지 않을 수 있어요.")
+    if media_type == "video":
+        reply = _video_wording(reply)
+        # 동영상은 얼굴 인식을 하지 않는다(태블릿 동영상 3,440개 중 얼굴 0) — 인물+동영상은 늘 0개.
+        # 이유를 말하지 않으면 "없다"로 들린다(Gemini Live 실측 2026-12-06 "윤예소가 피아노 치는 동영상")
+        if n == 0 and person:
+            reply = (f"동영상은 아직 얼굴 인식을 하지 않아서 '{person['name']}'님이 나온 동영상은 찾을 수 없어요."
+                     + (f" '{search_text} 동영상'처럼 인물 없이 말씀해 주세요." if search_text else ""))
 
     # 세션 상태에는 사용자가 요청한 원 조건을 저장 (피드백 교정은 원 의도 기준)
     state.update(

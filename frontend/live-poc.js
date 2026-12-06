@@ -16,7 +16,11 @@ function buildSystem(albums, persons) {
 사진 찾기·보기·앨범·슬라이드쇼·대시보드·설정처럼 사진이나 화면에 관한 요청은 반드시 execute 도구에
 사용자의 말을 넘기고, 돌아온 reply를 바탕으로 답한다. 도구를 부르기 직전에 "찾아볼게요", "네, 열게요"처럼
 아주 짧게 먼저 말한다.
+- "찾아볼게요"라고 말했으면 그 턴에 반드시 execute를 부른다. 말만 하고 끝내지 않는다.
+- 사진/동영상, 인물, 날짜, 장소 같은 조건 단어는 빠뜨리지 않고 그대로 넘긴다("동영상"을 "사진과 동영상"으로 바꾸지 않는다).
 - "아니 작년 거", "거기서 몇 장이야?"처럼 이어 말하면 앞 요청과 합쳐 완전한 한 문장으로 넘긴다.
+- 결과에 대해 다시 묻는데("그거 동영상이야?", "못 찾았어?") 직전 도구 결과(photos·videos 수)로 답할 수 없으면
+  추측하지 말고 execute를 다시 부른다.
 - 앨범·인물 이름은 아래 목록의 표기 그대로 쓴다(영어로 바꾸지 않는다). 비슷하게 들리면 목록의 이름으로 고친다.
 - reply에 나온 조건과 숫자만 말한다. reply에 없는 조건(예: 인물이 하나만 적용됨)을 적용됐다고 말하지 않는다.
 - 도구가 끝나면 작업은 끝난 것이다. "확인 중", "기다려 주세요"라고 하지 않는다. reply가 비어 있으면
@@ -137,12 +141,14 @@ function stopPlayback() { for (const s of sources) { try { s.stop(); } catch { /
 // ---------- 도구 ----------
 async function runTool(call) {
   const t0 = now(), utterance = call.args?.utterance || "";
-  let reply = "", count = null, intent = null;
+  let reply = "", count = null, intent = null, photos = 0, videos = 0;
   try {
     const r = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ message: utterance, history: [], session_id: "live-poc" }) });
     const d = await r.json();
     intent = d.intent || null; count = (d.results || []).length;
+    // 사진·동영상을 따로 알려 준다 — 2차 측정에서 동영상 26개를 '26장'으로 듣고 사진이라 답했다
+    for (const it of d.results || []) { if (it.type === "video") videos++; else photos++; }
     // 화면 동작(대시보드·앨범 열기 등)은 답이 비어 온다 — 측정 페이지는 화면을 바꾸지 않으므로 그렇게 알린다
     reply = d.reply || (intent === "action" ? "(측정 페이지라 화면 동작은 실행하지 않았어요)" : "");
   } catch (e) { reply = "실행하지 못했어요: " + e.message; }
@@ -150,7 +156,7 @@ async function runTool(call) {
   curTurn().tools.push({ utterance, reply, count, intent, ms }); drawTurn(curTurn());
   toolSentAt = now();
   ws?.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: call.id, name: call.name,
-    response: { reply: reply || "(빈 답 — 지원하지 않는 요청)", count, intent } }] } }));
+    response: { reply: reply || "(빈 답 — 지원하지 않는 요청)", count, photos, videos, intent } }] } }));
 }
 
 // ---------- 서버 메시지 ----------
@@ -246,7 +252,7 @@ function cleanup() {
 async function save() {
   const lats = session.turns.map((t) => t.first_audio_ms).filter((v) => v != null);
   const result = {
-    kind: "live", v: 2, model: $("model").value, voice: $("voice").value, duck: $("duck").checked,
+    kind: "live", v: 3, model: $("model").value, voice: $("voice").value, duck: $("duck").checked,
     silence_ms: Number($("silence").value),
     token_ms: $("s-token").textContent, setup_ms: $("s-setup").textContent,
     turns: session.turns.map(({ el, ...t }) => t), errors: session.errors,

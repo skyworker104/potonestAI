@@ -465,6 +465,16 @@ curl -s http://localhost:8765/api/immich/status
 - [x] 음성 명령 목록 + 애매한 말은 AI가 검색·동작·되묻기를 고름 (이슈 #1 4단계)
 - [x] 대기 화면 대시보드 — 추억(N년 전 오늘)·기념일·날씨 맞춤 추천 또는 지정 앨범 (이슈 #2 1·2단계)
 - [x] 대시보드 카메라 사람 감지(다가오면 밝게) + 주변 밝기(실험), 스크린샷·문서 사진 빼기 (이슈 #2 3단계)
-- [ ] 대시보드 감지·밝기 기준 태블릿 실측으로 맞추기
+- [x] 대시보드 감지·밝기 기준 태블릿 실측으로 맞추기(움직임 5%, 어두운 방 밝기 40 미만)
 - [ ] 음성 대화 엔진 교체(Gemini Live) (이슈 #1 3단계)
 - [ ] 전용 모바일 앱(완전 자동 백업 내장), 인물 병합/숨기기
+
+## 라이선스
+
+[Apache License 2.0](LICENSE) — 자유롭게 쓰고 고치고 배포할 수 있습니다(상업적 이용 포함). 배포할 때는 라이선스 사본과
+변경 사실을 함께 남겨 주세요.
+
+함께 들어 있는 외부 코드:
+- `frontend/vendor/livekit-wakeword/` — [LiveKit WakeWord](https://github.com/livekit/livekit-wakeword) 브라우저 클라이언트,
+  Apache License 2.0 (원본 `LICENSE`·`NOTICE` 동봉)
+- 실행 중 받아 쓰는 모델·라이브러리(SigLIP2·CLIP·YuNet/SFace·onnxruntime-web·Leaflet 등)는 각자의 라이선스를 따릅니다.

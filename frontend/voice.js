@@ -420,6 +420,8 @@ function initRecognition() {
   };
   // '헤이 포토' 듣기에서 말하는 중인지 알기 위해(이슈 #3) — 다른 듣기 방식에는 영향 없음
   r.onspeechstart = () => wakeRecogEvent("speechstart");
+  // 마이크가 실제로 소리를 받기 시작한 때 — onstart는 그보다 이를 수 있다(태블릿 기록: 앞말이 잘렸다)
+  r.onaudiostart = () => wakeRecogEvent("audiostart");
   r.onspeechend = () => wakeRecogEvent("speechend");
   r.onresult = (e) => {
     for (let i = e.resultIndex; i < e.results.length; i++) {
@@ -437,6 +439,7 @@ function initRecognition() {
         handleUtterance(text);
       } else if (wakeState === "listening") {
         if (!wakeInterimAt) wakeRecogEvent("interim");
+        if (wakeWin) wakeWin.lastInterim = res[0].transcript.trim();
         wakeInterimAt = Date.now();
         setWakeState("listening", res[0].transcript);
       } else if (recognizing) {
@@ -456,6 +459,13 @@ function initRecognition() {
   r.onend = () => {
     recognizing = false;
     wakeRecogEvent("end");
+    // 최종 결과 없이 끝났는데 중간 결과가 있으면 그것을 명령으로 쓴다 — 다시 듣기를 시작하면 앞말을 잃는다
+    // (태블릿 기록: 말 시작·중간 결과·말 끝 뒤 최종 결과 없이 종료 → 재시작한 듣기가 뒷부분만 잡았다)
+    if (wakeState === "listening" && wakeWin && wakeWin.lastInterim) {
+      onWakeUtterance(wakeWin.lastInterim, "interim");
+      renderVoiceUI();
+      return;
+    }
     if (wakeState !== "off") {
       // 깨어 있는 시간 안에 침묵으로 끊겼으면 다시 듣는다(시간이 다 되면 wakeTimeout이 정리)
       if (wakeState === "listening" && !permissionDenied) setTimeout(startWakeRecognition, 250);
@@ -802,6 +812,11 @@ function wakeRecogEvent(name, extra) {
     w.startedAt = now;
     clearTimeout(wakeTimer);
     wakeTimer = setTimeout(wakeTimeout, WAKE_LISTEN_MS);
+  } else if (name === "audiostart" && !w.audioAt) {
+    // 이제 말해도 된다는 신호 — 짧은 '띵'과 자막. 그 전에 말하면 앞말이 잘린다(태블릿 기록)
+    w.audioAt = now;
+    chime("listen");
+    if (!wakeInterimAt) setWakeState("listening", "듣고 있어요 — 말씀하세요");
   } else if (name === "speechstart") {
     w.speechAt = w.speechAt || now;
     w.inSpeech = true;
@@ -820,7 +835,8 @@ function wakeLogWindow(outcome, text) {
     method: "POST", headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ result: {
       kind: "stt", outcome, retried: w.retried, start_ms: rel(w.startedAt), speech_ms: rel(w.speechAt),
-      speech_end_ms: rel(w.speechEndAt), total_ms: Date.now() - w.t0, events: w.events,
+      speech_end_ms: rel(w.speechEndAt), audio_ms: rel(w.audioAt), last_interim: w.lastInterim || null,
+      total_ms: Date.now() - w.t0, events: w.events,
       text: text || null,
     } }),
   }).catch(() => {});
@@ -853,9 +869,9 @@ function wakeTimeout() {
   backToStandby();
 }
 
-function onWakeUtterance(text) {
+function onWakeUtterance(text, how) {
   if (wakeState !== "listening") return;
-  wakeLogWindow("result", text);
+  wakeLogWindow(how === "interim" ? "interim-used" : "result", text);
   wakeHeard = true;
   clearTimeout(wakeTimer);
   if (WAKE_DISMISS.test(text.replace(/\s/g, ""))) {
@@ -942,7 +958,8 @@ function chime(kind) {
   if (!chimeCtx) return;
   try {
     const t0 = chimeCtx.currentTime;
-    const notes = kind === "wake" ? [660, 880] : [880, 587];
+    // wake: 깨어남(올라감) / listen: 이제 말하세요(짧게 한 번) / end: 대화 끝(내려감)
+    const notes = kind === "wake" ? [660, 880] : kind === "listen" ? [1046] : [880, 587];
     notes.forEach((f, i) => {
       const o = chimeCtx.createOscillator();
       const g = chimeCtx.createGain();

@@ -656,6 +656,28 @@ def _run_search(message, *, search_text, bbox, place, date_from, date_to,
     else:
         phrase = _frame_phrase(fx, date_label, media_type)
         reply = f"{phrase} 찾았어요. {shown}" if phrase else f"찾았어요. {shown}"
+    # "몇 장이야?" / "있어?" — 수·있음으로 답한다(이슈 #4). 결과 화면은 그대로 보여 준다
+    ask = fx.get("ask")
+    if ask and not refined:
+        count = total or n
+        capped = bool(search_text) and n >= top_k and not total
+        many = f"{count:,}장이 넘어요" if capped else f"{count:,}장이에요"
+        if how:
+            topic = f"{how} 찾은 사진은"
+        else:
+            phrase = _frame_phrase(fx, date_label, media_type)
+            topic = (phrase[:-1] + ("은" if phrase.endswith("을") else "는")
+                     if phrase.endswith(("을", "를")) else "조건에 맞는 사진은")
+        if album is not None:
+            topic = f"'{album['name']}' 앨범에서 {topic}"
+        if not count:
+            reply = f"{topic} 없어요."
+        elif relaxed:
+            reply = f"{topic} 정확히 맞는 건 없어요. " + reply
+        elif ask == "count":
+            reply = f"{topic} 모두 {many}."
+        else:
+            reply = f"네, 있어요. {topic} 모두 {many}."
     if low_conf and n:
         reply += (f" 다만 '{search_text}'와 확실히 일치하는 사진은 없어서,"
                   " 비슷해 보이는 사진이라 정확하지 않을 수 있어요.")
@@ -710,6 +732,12 @@ def chat(req: ChatRequest):
     album_req = llm.detect_album_request(message)
     if album_req:
         return _album_from_results(req, album_req, ls)
+
+    # 파일 이름으로 있는지 — "1517318306661 파일 있어?", "IMG_1234.jpg 백업됐어?" (이슈 #4).
+    # 검색에 넘기면 사진 내용으로 보고 엉뚱한 60장을 보였다(태블릿 실측)
+    token = _filename_token(message)
+    if token:
+        return _filename_lookup(token, ls)
 
     # 화면 조작 명령 — 브라우저 규칙이 못 잡은 '동작 같은 말'은 AI가 검색·동작·되묻기를 고른다.
     # 검색이면 None이 돌아와 아래 검색 흐름을 그대로 탄다.
@@ -925,6 +953,63 @@ def chat(req: ChatRequest):
         date_label=date_label, dropped=dropped, state=ls, notes=notes,
         pending_skill=pending_skill, album=album, frame=fr,
     )
+
+
+# ---------- 파일 이름으로 찾기 (이슈 #4) ----------
+# 폰·카메라가 붙이는 이름(IMG_·DSC·PXL_·KakaoTalk_·Screenshot_), 날짜_시각(20230505_120000),
+# 확장자가 있는 이름, '파일'이라는 말과 함께 쓴 긴 숫자(1517318306661)
+_FILE_TOKEN = re.compile(
+    r"(?<![\w.])("
+    r"(?:IMG|DSC|DSCN|DSCF|PXL|MVIMG|VID|KakaoTalk|Screenshot|Screen_Recording)[_\-]?[\w\-]{3,}(?:\.[A-Za-z0-9]{2,4})?"
+    r"|\d{8}[_\-]\d{4,6}\w*(?:\.[A-Za-z0-9]{2,4})?"
+    r"|[\w\-]{3,}\.(?:jpe?g|png|heic|heif|gif|webp|dng|mp4|mov|m4v|3gp)"
+    r"|\d{8,})(?![\w])", re.I)
+_FILE_WORD = re.compile(r"파일|파일명|이름")
+
+
+def _filename_token(message):
+    m = _FILE_TOKEN.search(message or "")
+    if not m:
+        return None
+    token = m.group(1)
+    # 숫자만 있는 긴 토큰은 '파일'이라는 말이 있을 때만 — 전화번호·날짜 오인 방지
+    if token.isdigit() and not _FILE_WORD.search(message):
+        return None
+    return token
+
+
+def _filename_lookup(token, ls):
+    """파일 이름에 token이 들어간 사진이 있는지 — 휴지통에 있는 것도 알려 준다."""
+    like = f"%{token.lower()}%"
+    with db.conn() as c:
+        rows = c.execute(
+            "SELECT id, trashed_at FROM media WHERE lower(path) LIKE ? AND live_of IS NULL",
+            (like,)).fetchall()
+    live = [r["id"] for r in rows if not r["trashed_at"]]
+    trashed = len(rows) - len(live)
+    items = db.list_photos(ids=live, limit=len(live) or 1) if live else []
+    explanation = [f"📁 파일 이름에 '{token}'이 들어간 사진" + (f" (휴지통 {trashed}개 별도)" if trashed else "")]
+    if not items:
+        reply = (f"'{token}' 파일은 휴지통에 있어요({trashed}개). 휴지통에서 복원할 수 있어요." if trashed
+                 else f"'{token}' 이름의 파일은 없어요. 아직 백업되지 않았거나 이름이 다를 수 있어요.")
+        return {"reply": reply, "intent": "chat", "engine": "filename", "results": [],
+                "explanation": explanation}
+    if len(items) == 1:
+        it = items[0]
+        name = (it["path"] or "").rsplit("/", 1)[-1]
+        t = it.get("taken_at") or ""
+        # 음성으로 읽히므로 "2018.01.30"이 아니라 "2018년 1월 30일"
+        when = (f" {int(t[:4])}년 {int(t[5:7])}월 {int(t[8:10])}일 찍은 사진이에요."
+                if len(t) >= 10 and t[:4].isdigit() else "")
+        reply = f"네, 있어요. '{name}'{when}"
+    else:
+        reply = f"네, '{token}'이 들어간 파일이 {len(items):,}개 있어요."
+    if trashed:
+        reply += f" 휴지통에도 {trashed}개 있어요."
+    ls.update(query=token, result_ids=[it["id"] for it in items])
+    return {"reply": reply, "intent": "search", "engine": "filename",
+            "results": [dict(it, score=None) for it in items], "explanation": explanation,
+            "total": len(items)}
 
 
 _ALBUM_JOSA = r"(?:에서|안에서|속|의|에|은|는|이|가|을|를|도)?"

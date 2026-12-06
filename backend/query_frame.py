@@ -67,6 +67,18 @@ _LIVE = re.compile(r"(?:라이브\s*(?:포토|사진)|live\s*photos?|움직이�
 _VIDEO = re.compile(r"(?:동영상|영상|비디오)")
 _PHOTO_ONLY = re.compile(r"사진만")
 
+# ---------- 질문 종류 (이슈 #4) ----------
+# "몇 장이야?", "있어?"는 사진 내용이 아니라 묻는 방식이다. 남겨 두면 AI가 잡담으로 보거나("몇 장을
+# 찾으시는지 말씀해 주세요") 내용어로 검색했다(태블릿 실측 2026-12-06). 답변을 수·있음으로 바꾼다.
+_ASK_COUNT = re.compile(
+    r"(?:모두\s*|전부\s*|다\s*)?몇\s*(?:장|개|건|편)\s*(?:이나|정도|쯤)?\s*"
+    r"(?:이야|이에요|인가요|인지|일까|이니|이지|야|요|돼|되나|되니|있어요|있나요|있어|있나|있니|있는지)?\s*\??"
+    r"|얼마나\s*(?:있|되|돼|많)\S*\s*\??")
+# 문장 끝의 '있어?'만 — "강아지 있는 사진"의 '있는'은 내용이다
+_ASK_EXISTS = re.compile(
+    r"(?:이|가)?\s*(?:있(?:어요|나요|어|나|니|을까|는지|습니까|었나|었어)"
+    r"|저장\s*(?:돼|되어|됐)\S*|남아\s*있\S*)\s*\??\s*$")
+
 # ---------- 계절 ----------
 _SEASON = re.compile(r"(?<![가-힣])(봄|여름|가을|겨울)(?:철|날|에는|에|의)?(?=휴가|방학|여행|$|[^가-힣])")
 _SEASON_MONTHS = {"봄": [3, 4, 5], "여름": [6, 7, 8], "가을": [9, 10, 11], "겨울": [12, 1, 2]}
@@ -162,6 +174,7 @@ def parse(message, now=None):
       months/season                계절 → 달 목록
       hour_from/hour_to/time_span  시간대 ("아침에")
       greeting                     인사
+      ask                          묻는 방식 "count"("몇 장") | "exists"("있어?") | None — 답변을 수·있음으로
       residual                     조건 말을 모두 지운 나머지 (내용 해석용)
     """
     now = now or datetime.now()
@@ -170,7 +183,18 @@ def parse(message, now=None):
              date_span=None, added_from=None, added_to=None, added_span=None,
              upload=False, order=None,
              limit=None, favorites=False, kind=None, media_type=None, months=None,
-             season=None, hour_from=None, hour_to=None, time_span=None)
+             season=None, hour_from=None, hour_to=None, time_span=None, ask=None)
+
+    # 묻는 방식 — 수("몇 장") / 있음("있어?"). 내용 해석에서는 지운다
+    m = _ASK_COUNT.search(text)
+    if m:
+        f["ask"] = "count"
+        text = _take(text, m)
+    else:
+        m = _ASK_EXISTS.search(text)
+        if m:
+            f["ask"] = "exists"
+            text = _take(text, m)
 
     m = _UPLOAD.search(text)
     if m:

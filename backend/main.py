@@ -641,7 +641,11 @@ def _run_search(message, *, search_text, bbox, place, date_from, date_to,
         elif how:
             reply = f"{how} 찾아봤지만 맞는 사진이 없어요. 다른 말로 다시 말씀해 주시겠어요?"
         else:
-            reply = "조건에 맞는 사진을 찾지 못했어요. 다른 말로 다시 말씀해 주시겠어요?"
+            # 어떤 조건으로 찾았는지 밝힌다(이슈 #4) — "어제 올린 사진 보여줘"에 그냥 '찾지 못했어요'라
+            # 하면 조건을 잘못 읽은 건지, 정말 없는 건지 알 수 없었다
+            phrase = _frame_phrase(fx, date_label, media_type)
+            reply = (f"{phrase} 찾아봤지만 없어요." if phrase
+                     else "조건에 맞는 사진을 찾지 못했어요. 다른 말로 다시 말씀해 주시겠어요?")
     elif relaxed == ["nearest_time"]:
         reply = f"요청하신 시기의 사진이 없어서, 가장 가까운 시기의 사진 {n}장을 보여드릴게요."
     elif relaxed:

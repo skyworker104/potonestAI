@@ -95,6 +95,12 @@ def test_count_question_by_date(chat):
     assert out["reply"] == "'2023년 5월 5일' 찍은 사진은 모두 2장이에요."
 
 
+def test_no_result_says_which_conditions(chat):
+    chat.found["ids"] = []
+    out = chat("어제 올린 사진 보여줘")
+    assert out["reply"] == "'어제' 올린 사진을 찾아봤지만 없어요."
+
+
 def test_exists_question_none(chat):
     chat.found["ids"] = []
     out = chat("2023년 5월 5일 사진 있어?")

@@ -97,8 +97,18 @@ function dashIsNight(d = new Date()) {
   return h >= DASH_NIGHT_FROM || h < DASH_NIGHT_TO;
 }
 
+// 시계만 보이는 밤 모드를 쓸지 — '주변 밝기에 맞추기'가 켜져 있고 카메라 값이 있으면 실제로 방이 어두운지로,
+// 아니면 시간(23~7시)으로. 실측에서 23~01시에도 불을 켜 두는 날이 있었다(시간만으로는 그때도 시계만 나왔다)
+function dashIsDark() {
+  if (typeof presState !== "undefined" && presState === "on" && typeof presLuma === "number"
+      && dashGetConfig().autoLight) {
+    return presLuma < PRES_DARK_LUMA;
+  }
+  return dashIsNight();
+}
+
 function dashApplyMode() {
-  const night = dashIsNight();
+  const night = dashIsDark();
   dashEl.classList.toggle("dim", dashDim && !night);
   dashEl.classList.toggle("night", dashDim && night);
 }

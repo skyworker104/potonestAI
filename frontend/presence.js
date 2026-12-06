@@ -10,15 +10,19 @@
 const PRES_W = 64, PRES_H = 48;
 const PRES_TICK_MS = 500;
 const PRES_PIXEL_DIFF = 25;        // 한 칸이 이만큼 바뀌면 '바뀐 칸'
-const PRES_MOTION_FRAC = 0.03;     // 바뀐 칸이 이 비율을 넘으면 움직임
+// 바뀐 칸이 이 비율을 넘으면 움직임. 태블릿 실측(2026-12-05~06, 5분 기록 185개): 아무도 없을 땐 대부분 0.025 이하,
+// 사람이 있을 땐 대개 0.1 이상. 0.03일 때 밝은 오전에 0.035~0.046으로 아슬아슬하게 감지된 구간이 있어 0.05로 올렸다
+const PRES_MOTION_FRAC = 0.05;
 // 최근 PRES_WINDOW번 중 PRES_HITS번 이상 움직이면 사람으로 본다. '연속 2번'은 너무 엄격했다 —
 // 천천히 움직이면 0.5초 간격 비교에서 움직임·정지가 번갈아 나온다(가짜 카메라 시험에서 확인). 한 번 튀는 잡음은 무시.
 const PRES_WINDOW = 4;
 const PRES_HITS = 2;
 const PRES_COOLDOWN_MS = 5000;     // 한 번 알리면 이만큼은 다시 알리지 않는다
 const PRES_REPORT_MS = 5 * 60 * 1000;
-// 주변 밝기 → 검은 막 진하기 (영상 평균 밝기 0~255, 실측 전 임시 기준)
-const PRES_LIGHT_STEPS = [[35, 0.55], [70, 0.3], [Infinity, 0]];
+// 주변 밝기 → 검은 막 진하기 (영상 평균 밝기 0~255). 태블릿 실측: 불 켠 방 약 78~168, 불 끈 새벽 약 10~25
+// (카메라가 노출을 최대로 올려도 이 정도라 어두운 방은 분명히 갈린다). 노출값은 빛과 상관없이 바뀌어 쓰지 않는다
+const PRES_LIGHT_STEPS = [[40, 0.5], [75, 0.25], [Infinity, 0]];
+const PRES_DARK_LUMA = 40;          // 이보다 어두우면 '불 끈 방' — 어둡게 될 때 시계만(밤 모드)
 
 let presStream = null;
 let presVideo = null;

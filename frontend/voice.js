@@ -415,8 +415,12 @@ function initRecognition() {
 
   r.onstart = () => {
     recognizing = true;
+    wakeRecogEvent("start");
     renderVoiceUI();
   };
+  // '헤이 포토' 듣기에서 말하는 중인지 알기 위해(이슈 #3) — 다른 듣기 방식에는 영향 없음
+  r.onspeechstart = () => wakeRecogEvent("speechstart");
+  r.onspeechend = () => wakeRecogEvent("speechend");
   r.onresult = (e) => {
     for (let i = e.resultIndex; i < e.results.length; i++) {
       const res = e.results[i];
@@ -432,6 +436,7 @@ function initRecognition() {
         if (listenMode === "once") endVoiceSession();  // 한 번 듣기: 인식했으면 멈춘다
         handleUtterance(text);
       } else if (wakeState === "listening") {
+        if (!wakeInterimAt) wakeRecogEvent("interim");
         wakeInterimAt = Date.now();
         setWakeState("listening", res[0].transcript);
       } else if (recognizing) {
@@ -440,6 +445,7 @@ function initRecognition() {
     }
   };
   r.onerror = (e) => {
+    wakeRecogEvent("error", e.error);
     if (e.error === "not-allowed" || e.error === "service-not-allowed") {
       permissionDenied = true;
       if (wakeState !== "off") backToStandby();
@@ -449,6 +455,7 @@ function initRecognition() {
   };
   r.onend = () => {
     recognizing = false;
+    wakeRecogEvent("end");
     if (wakeState !== "off") {
       // 깨어 있는 시간 안에 침묵으로 끊겼으면 다시 듣는다(시간이 다 되면 wakeTimeout이 정리)
       if (wakeState === "listening" && !permissionDenied) setTimeout(startWakeRecognition, 250);
@@ -760,12 +767,63 @@ function wakeAckText(text) {
   return "네, 알아볼게요.";
 }
 
+/* 듣기 한 번(이슈 #3) — 첫 명령이 인식되지 않아 6초 뒤 조용히 대기로 돌아가고, 다시 불러 '네, 말씀하세요'가
+   또 나오던 문제. 고친 점:
+   - 듣기 시간은 음성 인식이 실제로 켜진 때(onstart)부터 센다. 안드로이드 음성 인식은 오래 쉬다 처음 켜면 준비에
+     몇 초가 걸릴 수 있다(두 번째는 바로 된다). 켜지기를 최대 WAKE_START_WAIT_MS까지 기다린다
+   - 말하는 중(speechstart~speechend)과 그 뒤 잠깐은 끊지 않는다(상한 WAKE_MAX_LISTEN_MS)
+   - 말을 들었는데 결과가 없으면 '잘 못 들었어요'라고 말하고 한 번 더 듣는다. 아무 말도 없었으면(오탐) 조용히 대기
+   - 듣기마다 음성 인식 이벤트를 진단 기록(kind: stt)으로 남긴다 */
+const WAKE_START_WAIT_MS = 8000;
+const WAKE_SPEECH_GRACE_MS = 2500;
+const WAKE_MAX_LISTEN_MS = 20000;
+const WAKE_RETRY_TEXT = "잘 못 들었어요. 다시 한 번 말씀해 주세요.";
+let wakeWin = null;          // 지금 듣기 — {t0, startedAt, speechAt, speechEndAt, inSpeech, retried, events}
+let wakeRetryNext = false;   // 다음 듣기는 '다시 말씀해 주세요' 뒤의 재시도 — 또 실패하면 대기로
+
 function wakeListen() {
   setWakeState("listening", "");
   wakeInterimAt = 0;
+  wakeWin = { t0: Date.now(), startedAt: 0, speechAt: 0, speechEndAt: 0, inSpeech: false,
+              retried: wakeRetryNext, events: [] };
+  wakeRetryNext = false;
   clearTimeout(wakeTimer);
-  wakeTimer = setTimeout(wakeTimeout, WAKE_LISTEN_MS);
+  wakeTimer = setTimeout(wakeTimeout, WAKE_START_WAIT_MS);   // 켜지면 onstart에서 WAKE_LISTEN_MS로 다시 잡는다
   startWakeRecognition();
+}
+
+// 음성 인식 이벤트 — 듣는 중일 때만 기록하고 시간을 조정한다
+function wakeRecogEvent(name, extra) {
+  if (wakeState !== "listening" || !wakeWin) return;
+  const w = wakeWin;
+  const now = Date.now();
+  if (w.events.length < 30) w.events.push(extra ? [now - w.t0, name, extra] : [now - w.t0, name]);
+  if (name === "start" && !w.startedAt) {
+    w.startedAt = now;
+    clearTimeout(wakeTimer);
+    wakeTimer = setTimeout(wakeTimeout, WAKE_LISTEN_MS);
+  } else if (name === "speechstart") {
+    w.speechAt = w.speechAt || now;
+    w.inSpeech = true;
+  } else if (name === "speechend" || (name === "end" && w.inSpeech)) {
+    // speechend 없이 인식이 끝나도 말은 끝난 것으로 본다(안 그러면 상한까지 '말하는 중'으로 남는다)
+    w.inSpeech = false;
+    w.speechEndAt = now;
+  }
+}
+
+function wakeLogWindow(outcome, text) {
+  const w = wakeWin;
+  if (!w) return;
+  const rel = (t) => (t ? t - w.t0 : null);
+  fetch("/api/wakeword/poc-result", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ result: {
+      kind: "stt", outcome, retried: w.retried, start_ms: rel(w.startedAt), speech_ms: rel(w.speechAt),
+      speech_end_ms: rel(w.speechEndAt), total_ms: Date.now() - w.t0, events: w.events,
+      text: text || null,
+    } }),
+  }).catch(() => {});
 }
 
 function startWakeRecognition() {
@@ -776,14 +834,28 @@ function startWakeRecognition() {
 }
 
 function wakeTimeout() {
-  if (wakeState !== "listening") return;
-  // 말하는 도중이면 끊지 않고 조금 더 기다린다
-  if (Date.now() - wakeInterimAt < 1500) { wakeTimer = setTimeout(wakeTimeout, 1500); return; }
+  if (wakeState !== "listening" || !wakeWin) return;
+  const w = wakeWin;
+  const now = Date.now();
+  // 말하는 도중이거나 막 끝났으면(결과를 기다리는 중) 끊지 않는다 — 상한까지
+  const busy = w.inSpeech || now - wakeInterimAt < 1500
+    || (w.speechEndAt && now - w.speechEndAt < WAKE_SPEECH_GRACE_MS);
+  if (busy && now - w.t0 < WAKE_MAX_LISTEN_MS) { wakeTimer = setTimeout(wakeTimeout, 700); return; }
+  const heard = w.speechAt > 0 || wakeInterimAt > 0;
+  if (heard && !w.retried && "speechSynthesis" in window) {
+    wakeLogWindow("heard-retry");
+    wakeRetryNext = true;           // 다시 말씀해 주세요 → 한 번 더 듣기
+    wakeNextReturn = "listen";
+    speak(WAKE_RETRY_TEXT);
+    return;
+  }
+  wakeLogWindow(heard ? "heard-giveup" : w.startedAt ? "silence" : "never-started");
   backToStandby();
 }
 
 function onWakeUtterance(text) {
   if (wakeState !== "listening") return;
+  wakeLogWindow("result", text);
   wakeHeard = true;
   clearTimeout(wakeTimer);
   if (WAKE_DISMISS.test(text.replace(/\s/g, ""))) {
@@ -838,6 +910,7 @@ async function backToStandby() {
   if (recognizing) { try { recog.abort(); } catch (_) {} }
   const talked = wakeHeard;
   wakeHeard = false;
+  wakeRetryNext = false;   // '다시 말씀해 주세요' 도중에 끝났으면 다음 부름에 넘기지 않는다
   setWakeState("standby", "");
   duckSlideshow(false);
   if (talked) chime("end");

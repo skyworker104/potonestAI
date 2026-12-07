@@ -727,6 +727,7 @@ async function armWake() {
     if (listenMode !== "wake" || wakeState !== "arming") { PNWake.disarm(); return; } // 그새 바뀜
     acquireWakeScreenLock();
     setWakeState("standby", "");
+    if (window.PNLive) PNLive.prepare();
   } catch (e) {
     if (e.message === "NEED_GESTURE") {
       // 새로고침 직후엔 터치 전까지 브라우저가 소리·마이크 처리를 막는다
@@ -758,8 +759,12 @@ async function wakeUp() {
   onWakeDetected();
 }
 
-function onWakeDetected() {
+let wakeCooldownUntil = 0;   // 대화가 막 끝난 뒤 잠깐은 깨지 않는다 — 종료 직후 16초 만에 또 깬 일(실사용 2026-12-07)
+let wakeScore = null;        // 마지막 감지 점수(대화 기록에 남겨 기준 조정에 쓴다)
+function onWakeDetected(det) {
   if (wakeState !== "standby") return;
+  if (Date.now() < wakeCooldownUntil) { PNWake.resume().catch(onWakeError); return; }
+  wakeScore = det && typeof det.confidence === "number" ? det.confidence : null;
   dashActivity(); // 대기 화면이 어두우면 다시 밝힌다
   wakeHeard = false;
   duckSlideshow(true);
@@ -826,10 +831,12 @@ function startLive() {
     execute: liveExecute,
     onEnd: (reason, heard) => {
       if (reason === "fail" || liveStopping) return;   // 실패는 아래 catch가 대체한다
-      wakeHeard = wakeHeard || heard;
+      // 잘못 깨어났다고 Gemini가 판단 — 종료음 없이 조용히 대기로
+      wakeHeard = reason === "not_for_me" ? false : (wakeHeard || heard);
+      wakeCooldownUntil = Date.now() + 4000;
       backToStandby();
     },
-  }).catch((e) => {
+  }, { score: wakeScore }).catch((e) => {
     console.warn("Gemini Live 연결 실패 — 브라우저 방식으로", e);
     if (!["listening", "thinking", "speaking"].includes(wakeState)) return;   // 그새 끝남
     wakeGreet();
@@ -998,6 +1005,7 @@ async function backToStandby() {
   setWakeState("standby", "");
   duckSlideshow(false);
   if (talked) chime("end");
+  if (window.PNLive) PNLive.prepare();   // 다음 깨움을 위해 토큰·멘트를 미리
   try { await PNWake.resume(); } catch (e) { onWakeError(e); }
 }
 

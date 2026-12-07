@@ -9,8 +9,12 @@
   const IN_RATE = 16000, OUT_RATE = 24000, CHUNK = 1600;      // 100ms씩 보낸다
   const VOICE_RMS = 0.02;          // 사용자가 말하는 중으로 볼 크기(대화 유지·지연 계산)
   const BARGE_RMS = 0.06;          // AI가 말하는 동안엔 이보다 커야 보낸다 — 스피커 소리(에코)로 스스로 끊기지 않게
-  const LIVE_FIRST_MS = 10000;     // 깨운 뒤 아무 말 없으면(오탐) 조용히 끝
-  const LIVE_IDLE_MS = 10000;      // 대화 뒤 말이 없으면 끝
+  const LIVE_FIRST_MS = 9000;      // 깨운 뒤 알아들은 말이 없으면(오탐) 조용히 끝
+  const LIVE_IDLE_MS = 10000;      // 대화 뒤 알아들은 말이 없으면 끝
+  // 대화 유지·종료는 '소리 크기'가 아니라 '알아들은 말'(inputTranscription)로 판단한다 — 소리 크기로 하면
+  // 주변 소음·대화에 세션이 끝나지 않았다(실사용 2026-12-07: 아무도 말 안 건 세션이 65초)
+  const TOKEN_FRESH_MS = 14 * 60000;   // 미리 받은 토큰을 쓰는 기한(서버는 연결 시작 20분 허용)
+  const NAMES_FRESH_MS = 10 * 60000;
   const LIVE_MAX_MS = 10 * 60000;  // 한 번 깨워서 최대 10분(말하는 중이면 미룬다) — 5분은 대화 도중에 끊겼다(실사용 2026-12-06)
   const REPEAT_MS = 20000;         // 같은 요청을 이 안에 또 부르면 앞 결과를 다시 쓴다(실사용에서 같은 검색 2번)
   const BUFFER_MAX = 150;          // 연결 전 모아 둘 소리(15초)
@@ -55,6 +59,10 @@
 - 도구가 끝나면 작업은 끝난 것이다. "확인 중", "기다려 주세요"라고 하지 않는다. reply가 비어 있으면
   "그건 아직 음성으로 할 수 없어요"라고 말한다.
 - 사용자가 "그만", "됐어", "고마워 끝" 처럼 대화를 끝내면 짧게 인사하고 end_conversation을 부른다.
+- 너는 '헤이 포토'라고 불렸을 때만 깨어나지만, 잘못 깨어날 때가 있다. 들리는 말이 너(사진 앱)에게 하는 말이 아니라
+  주변 사람끼리의 대화·통화·TV 소리·혼잣말이면 **아무 말도 하지 말고** 바로 end_conversation(reason "not_for_me")을
+  부른다. 대화 도중에도 마찬가지다. "사진 앱과 관련 없는 말씀이에요" 같은 대꾸도 하지 않는다.
+  짧은 인사("안녕", "고마워")나 사진·화면에 관한 말은 너에게 하는 말이다.
 - 사진과 관계없는 잡담은 도구 없이 짧게 답한다.
 앨범: ${albums.join(", ") || "(없음)"}
 인물: ${persons.join(", ") || "(없음)"}`;
@@ -65,8 +73,9 @@
       description: "사진 앱에 사용자의 요청을 실행한다(사진 검색, 앨범·화면 열기, 슬라이드쇼, 대시보드 등). 결과 안내 문구를 돌려준다.",
       parameters: { type: "OBJECT", properties: {
         utterance: { type: "STRING", description: "사용자 요청을 완전한 한국어 한 문장으로" } }, required: ["utterance"] } },
-    { name: "end_conversation", description: "사용자가 대화를 끝내려 할 때 부른다.",
-      parameters: { type: "OBJECT", properties: {} } },
+    { name: "end_conversation",
+      description: "대화를 끝낸다. 사용자가 끝내려 할 때(reason 'user'), 또는 너에게 하는 말이 아니라 잘못 깨어났을 때(reason 'not_for_me', 이때는 말하지 않는다).",
+      parameters: { type: "OBJECT", properties: { reason: { type: "STRING", description: "user | not_for_me" } } } },
   ] }];
 
   async function names(url, key) {
@@ -95,6 +104,61 @@
     return btoa(s);
   }
 
+  // ---------- 미리 받기(대기 중) — 깨운 뒤 기다림을 줄인다 ----------
+  // 실사용(2026-12-07): '띵'까지 4.5~6.3초, 그중 토큰·이름 목록 받기 2.9~3.8초 → 대기 중에 받아 둔다
+  const P = { token: null, names: null, namesAt: 0, clip: null, clipVoice: null, clipCtx: null, timer: null };
+
+  async function fetchToken() {
+    const r = await fetch("/api/voice/live-token", { method: "POST" });
+    const tok = await r.json();
+    if (!r.ok) throw new Error(tok.detail || `토큰 ${r.status}`);
+    return { ...tok, at: performance.now() };
+  }
+
+  async function freshNames() {
+    if (P.names && performance.now() - P.namesAt < NAMES_FRESH_MS) return P.names;
+    const [albums, persons] = await Promise.all([names("/api/albums", "albums"), names("/api/persons", "persons")]);
+    P.names = { albums, persons }; P.namesAt = performance.now();
+    return P.names;
+  }
+
+  async function loadClip() {
+    const voice = getConfig().voice;
+    if (P.clip && P.clipVoice === voice) return;
+    try {
+      if (!P.clipCtx) P.clipCtx = new AudioContext();
+      const r = await fetch(`/api/voice/ready-clip?voice=${encodeURIComponent(voice)}`);
+      if (!r.ok) return;
+      P.clip = await P.clipCtx.decodeAudioData(await r.arrayBuffer());
+      P.clipVoice = voice;
+    } catch (_) { /* 멘트 없이도 대화는 된다 */ }
+  }
+
+  function playReadyClip() {
+    if (!P.clip || !P.clipCtx || !S) return;
+    try {
+      if (P.clipCtx.state === "suspended") P.clipCtx.resume().catch(() => {});
+      const src = P.clipCtx.createBufferSource();
+      src.buffer = P.clip; src.connect(P.clipCtx.destination); src.start();
+      S.clipEnd = performance.now() + P.clip.duration * 1000 + 250;
+      log("clip");
+    } catch (_) {}
+  }
+
+  /* 대기 중에 부른다(voice.js — 대기 진입·대화 끝). 토큰은 14분마다 새로 */
+  async function prepare() {
+    clearTimeout(P.timer);
+    P.timer = setTimeout(prepare, TOKEN_FRESH_MS - 60000);
+    if (getConfig().engine !== "live") return;
+    if (available === null) await checkAvailable();
+    if (!available) return;
+    loadClip();
+    freshNames().catch(() => {});
+    if (!P.token || performance.now() - P.token.at > TOKEN_FRESH_MS - 60000) {
+      try { P.token = await fetchToken(); } catch (_) { P.token = null; }
+    }
+  }
+
   let S = null;   // 지금 세션
 
   function log(name, extra) {
@@ -107,7 +171,7 @@
     S.idleTimer = setTimeout(() => {
       if (!S) return;
       // 말하는 중·도구 실행 중·답하는 중이면 미룬다
-      if (S.toolBusy || aiSpeaking() || performance.now() - S.lastVoice < 1500) { armIdle(1500); return; }
+      if (S.toolBusy || aiSpeaking() || performance.now() - S.lastHeard < 1500) { armIdle(1500); return; }
       stop(S.heard ? "idle" : "silence");
     }, ms);
   }
@@ -129,8 +193,9 @@
       const chunk = S.pending.subarray(0, CHUNK); S.pending = S.pending.slice(CHUNK);
       let sum = 0; for (const v of chunk) sum += v * v;
       const rms = Math.sqrt(sum / CHUNK);
-      const pass = aiSpeaking() ? rms > BARGE_RMS : true;
-      if (pass && rms > VOICE_RMS) { S.lastVoice = performance.now(); armIdle(LIVE_IDLE_MS); }
+      const clip = S.clipEnd && performance.now() < S.clipEnd;   // 준비 멘트가 나오는 중 — 멘트가 말로 들어가지 않게
+      const pass = clip ? false : aiSpeaking() ? rms > BARGE_RMS : true;
+      if (pass && rms > VOICE_RMS) S.lastVoice = performance.now();   // 응답 지연 계산용(대화 유지에는 안 씀)
       const pcm = new Int16Array(CHUNK);
       if (pass) for (let i = 0; i < CHUNK; i++) pcm[i] = Math.max(-1, Math.min(1, chunk[i])) * 0x7fff;
       sendAudio(toB64(pcm));   // 걸러진 소리는 무음으로 — 흐름은 끊지 않는다(서버 말 끝 판단이 이어지게)
@@ -174,6 +239,7 @@
   async function runTool(call) {
     if (call.name === "end_conversation") {
       S.ws?.send(JSON.stringify({ toolResponse: { functionResponses: [{ id: call.id, name: call.name, response: { ok: true } }] } }));
+      if (call.args?.reason === "not_for_me") { log("not_for_me"); stopPlayback(); stop("not_for_me"); return; }
       const me = S;
       const wait = () => { if (S !== me) return; if (aiSpeaking()) setTimeout(wait, 300); else stop("dismiss"); };
       setTimeout(wait, 1200);   // 마지막 인사가 나올 시간을 준다
@@ -226,7 +292,7 @@
     if (msg.goAway) { log("goAway"); return; }      // 세션은 짧게 끝내므로 재연결하지 않는다
     const sc = msg.serverContent; if (!sc) return;
     if (sc.inputTranscription?.text) {
-      S.turn.user += sc.inputTranscription.text; S.heard = true;
+      S.turn.user += sc.inputTranscription.text; S.heard = true; S.lastHeard = performance.now();
       S.hooks.onUser?.(S.turn.user.trim());
       armIdle(LIVE_IDLE_MS);
     }
@@ -245,13 +311,15 @@
   }
 
   /* 시작 — 연결이 준비되면(setupComplete) 풀린다. 실패하면 던진다(호출부가 기존 방식으로 대체) */
-  async function start(hooks) {
+  async function start(hooks, opts = {}) {
     if (S) stop("restart");
     const t0 = performance.now();
     S = { hooks, t0, events: [], turns: [], turn: { user: "", ai: "", tools: [], first_audio_ms: null },
           buffer: [], pending: new Float32Array(0), sources: new Set(), playAt: 0, ready: false,
-          lastVoice: 0, heard: false, toolBusy: false, idleTimer: null, maxTimer: null };
+          lastVoice: 0, lastHeard: 0, heard: false, toolBusy: false, idleTimer: null, maxTimer: null, clipEnd: 0 };
     const me = S;
+    if (opts.score != null) log("wake", Math.round(opts.score * 100) / 100);   // 감지 점수 — 오탐 기준을 데이터로 정한다
+    playReadyClip();   // "네, 잠시만요." — 연결(1~3초)을 기다리는 동안
     try {
       // 마이크를 먼저 연다 — 연결되는 동안의 말도 모아서 보낸다
       const stream = await navigator.mediaDevices.getUserMedia({ audio: {
@@ -275,12 +343,13 @@
       };
       S.maxTimer = setTimeout(maxCheck, LIVE_MAX_MS);
 
-      const [tokRes, albums, persons] = await Promise.all([
-        fetch("/api/voice/live-token", { method: "POST" }), names("/api/albums", "albums"), names("/api/persons", "persons")]);
-      const tok = await tokRes.json();
-      if (!tokRes.ok) throw new Error(tok.detail || `토큰 ${tokRes.status}`);
+      // 대기 중에 미리 받아 둔 토큰·이름 목록을 쓴다(없거나 오래됐으면 지금 받는다)
+      const fresh = P.token && performance.now() - P.token.at < TOKEN_FRESH_MS ? P.token : null;
+      P.token = null;   // 토큰은 한 번만 쓸 수 있다
+      const [tok, nm] = await Promise.all([fresh || fetchToken(), freshNames()]);
+      const { albums, persons } = nm;
       if (S !== me) throw new Error("취소됨");
-      log("token");
+      log(fresh ? "token-cached" : "token");
       const ws = new WebSocket(`${tok.ws_url}?access_token=${encodeURIComponent(tok.token)}`);
       S.ws = ws;
       await new Promise((resolve, reject) => {
@@ -312,6 +381,7 @@
         ws.onerror = () => log("ws-error");
       });
       S.model = tok.models[0];
+      setTimeout(prepare, 1500);   // 다음 깨움을 위해 새 토큰을 미리
     } catch (e) {
       if (S === me) { log("fail", String(e.message || e)); stop("fail"); }
       throw e;
@@ -342,6 +412,6 @@
     // 이번 깨움에 Live를 쓸지 — 설정이 Live이고 서버에 키가 있을 때
     enabled: () => getConfig().engine === "live" && available === true && "AudioWorkletNode" in window,
     get active() { return !!S; },
-    start, stop,
+    start, stop, prepare,
   };
 })();

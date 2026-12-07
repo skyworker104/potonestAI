@@ -42,10 +42,10 @@ async function listen() {
   (async () => {
     try {
       // 감지 1회만 받고 마이크를 놓는다 — 다음 대기는 resume()이 새로 연다
-      await mine.waitForDetection();
+      const det = await mine.waitForDetection();   // {name, confidence} — 점수는 대화 기록으로(오탐 기준 조정)
       if (listener !== mine) return;
       await stopListener();
-      onDetect?.();
+      onDetect?.(det);
     } catch (e) {
       // stop()으로 끝난 것은 정상. 모델·마이크 오류만 알린다
       if (listener === mine && mine.error) {

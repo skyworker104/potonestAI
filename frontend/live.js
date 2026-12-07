@@ -106,7 +106,7 @@
 
   // ---------- 미리 받기(대기 중) — 깨운 뒤 기다림을 줄인다 ----------
   // 실사용(2026-12-07): '띵'까지 4.5~6.3초, 그중 토큰·이름 목록 받기 2.9~3.8초 → 대기 중에 받아 둔다
-  const P = { token: null, names: null, namesAt: 0, clip: null, clipVoice: null, clipCtx: null, timer: null };
+  const P = { token: null, names: null, namesAt: 0, timer: null };
 
   async function fetchToken() {
     const r = await fetch("/api/voice/live-token", { method: "POST" });
@@ -122,28 +122,6 @@
     return P.names;
   }
 
-  async function loadClip() {
-    const voice = getConfig().voice;
-    if (P.clip && P.clipVoice === voice) return;
-    try {
-      if (!P.clipCtx) P.clipCtx = new AudioContext();
-      const r = await fetch(`/api/voice/ready-clip?voice=${encodeURIComponent(voice)}`);
-      if (!r.ok) return;
-      P.clip = await P.clipCtx.decodeAudioData(await r.arrayBuffer());
-      P.clipVoice = voice;
-    } catch (_) { /* 멘트 없이도 대화는 된다 */ }
-  }
-
-  function playReadyClip() {
-    if (!P.clip || !P.clipCtx || !S) return;
-    try {
-      if (P.clipCtx.state === "suspended") P.clipCtx.resume().catch(() => {});
-      const src = P.clipCtx.createBufferSource();
-      src.buffer = P.clip; src.connect(P.clipCtx.destination); src.start();
-      S.clipEnd = performance.now() + P.clip.duration * 1000 + 250;
-      log("clip");
-    } catch (_) {}
-  }
 
   /* 대기 중에 부른다(voice.js — 대기 진입·대화 끝). 토큰은 14분마다 새로 */
   async function prepare() {
@@ -152,7 +130,6 @@
     if (getConfig().engine !== "live") return;
     if (available === null) await checkAvailable();
     if (!available) return;
-    loadClip();
     freshNames().catch(() => {});
     if (!P.token || performance.now() - P.token.at > TOKEN_FRESH_MS - 60000) {
       try { P.token = await fetchToken(); } catch (_) { P.token = null; }
@@ -193,8 +170,7 @@
       const chunk = S.pending.subarray(0, CHUNK); S.pending = S.pending.slice(CHUNK);
       let sum = 0; for (const v of chunk) sum += v * v;
       const rms = Math.sqrt(sum / CHUNK);
-      const clip = S.clipEnd && performance.now() < S.clipEnd;   // 준비 멘트가 나오는 중 — 멘트가 말로 들어가지 않게
-      const pass = clip ? false : aiSpeaking() ? rms > BARGE_RMS : true;
+      const pass = aiSpeaking() ? rms > BARGE_RMS : true;
       if (pass && rms > VOICE_RMS) S.lastVoice = performance.now();   // 응답 지연 계산용(대화 유지에는 안 씀)
       const pcm = new Int16Array(CHUNK);
       if (pass) for (let i = 0; i < CHUNK; i++) pcm[i] = Math.max(-1, Math.min(1, chunk[i])) * 0x7fff;
@@ -216,8 +192,8 @@
       if (!S.sources.size && !aiSpeaking()) { S.hooks.onAiDone?.(); armIdle(LIVE_IDLE_MS); }
     };
   }
-  // 들을 준비가 됐다는 '띵' — 답 음성과 같은 출력으로 낸다. 마이크를 막 연 때는 안드로이드가 오디오를 통화
-  // 모드로 바꾸는 중이라 알림음이 묻혔다(실사용 2026-12-06 "네, 말씀하세요가 안 나와요")
+  // '띵' — 지금 말하면 된다는 신호. 답 음성과 같은 출력으로 낸다(chimeCtx 알림음은 마이크를 막 연 때
+  // 안드로이드가 오디오를 통화 모드로 바꾸는 중이라 묻혔다 — 실사용 2026-12-06)
   function ding() {
     try {
       const t = S.out.currentTime + 0.02, o = S.out.createOscillator(), g = S.out.createGain();
@@ -282,7 +258,6 @@
     if (msg.setupComplete) {
       S.ready = true;
       log("ready");
-      ding();
       S.hooks.onReady?.();
       for (const m of S.buffer) S.ws.send(m);
       S.buffer = [];
@@ -316,25 +291,34 @@
     const t0 = performance.now();
     S = { hooks, t0, events: [], turns: [], turn: { user: "", ai: "", tools: [], first_audio_ms: null },
           buffer: [], pending: new Float32Array(0), sources: new Set(), playAt: 0, ready: false,
-          lastVoice: 0, lastHeard: 0, heard: false, toolBusy: false, idleTimer: null, maxTimer: null, clipEnd: 0 };
+          lastVoice: 0, lastHeard: 0, heard: false, toolBusy: false, idleTimer: null, maxTimer: null };
     const me = S;
     if (opts.score != null) log("wake", Math.round(opts.score * 100) / 100);   // 감지 점수 — 오탐 기준을 데이터로 정한다
-    playReadyClip();   // "네, 잠시만요." — 연결(1~3초)을 기다리는 동안
     try {
-      // 마이크를 먼저 연다 — 연결되는 동안의 말도 모아서 보낸다
+      // 깨우자마자 '띵' — 지금부터 말하면 된다(연결되는 동안의 말은 모아 두었다가 보낸다). 사용자 선택(2026-12-07):
+      // '띵'까지 4.5~6.3초는 너무 느림 → 연결을 기다리지 않고 바로. 마이크를 연 뒤에 내면 안드로이드 오디오
+      // 모드 전환에 묻혀(실사용) 답 음성과 같은 출력 컨텍스트로, 마이크를 열기 전에 낸다
+      S.out = new AudioContext({ sampleRate: OUT_RATE });
+      if (S.out.state === "suspended") S.out.resume().catch(() => {});
+      ding();
+      log("ding");
+      hooks.onListening?.();
+      // '띵'(0.25초)이 끝난 뒤 마이크를 연다 — 여는 순간의 오디오 모드 전환이 '띵'을 자르지 않게.
+      // 사람은 '띵'을 듣고 말을 시작하므로 이 사이의 말은 없다
+      await new Promise((r) => setTimeout(r, 260));
+      if (S !== me) throw new Error("취소됨");
+      // 마이크를 연결보다 먼저 연다 — 연결되는 동안의 말도 모아서 보낸다
       const stream = await navigator.mediaDevices.getUserMedia({ audio: {
         echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
       if (S !== me) { stream.getTracks().forEach((t) => t.stop()); throw new Error("취소됨"); }
       S.stream = stream;
       S.mic = new AudioContext({ sampleRate: IN_RATE });
-      S.out = new AudioContext({ sampleRate: OUT_RATE });
       const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
       await S.mic.audioWorklet.addModule(url);
       const node = new AudioWorkletNode(S.mic, "pn-cap");
       node.port.onmessage = (e) => onMicFrame(e.data);
       S.mic.createMediaStreamSource(stream).connect(node);
       log("mic");
-      hooks.onListening?.();
       armIdle(LIVE_FIRST_MS);
       const maxCheck = () => {
         if (!S || S !== me) return;
@@ -404,7 +388,7 @@
       body: JSON.stringify({ session: typeof SESSION_ID !== "undefined" ? SESSION_ID : null,
         model: s.model || null, voice: getConfig().voice, end: reason,
         total_ms: Math.round(performance.now() - s.t0), turns: s.turns, events: s.events }) }).catch(() => {});
-    s.hooks.onEnd?.(reason, s.heard);
+    s.hooks.onEnd?.(reason, s.heard, s.lastVoice > 0);   // 셋째: 연결 전에 실패했을 때 이미 말을 했는지
   }
 
   window.PNLive = {

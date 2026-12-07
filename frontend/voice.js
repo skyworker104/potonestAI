@@ -768,8 +768,8 @@ function onWakeDetected(det) {
   dashActivity(); // 대기 화면이 어두우면 다시 밝힌다
   wakeHeard = false;
   duckSlideshow(true);
+  if (window.PNLive && PNLive.enabled()) { startLive(); return; }   // 3단계: Gemini Live 대화 — '띵'은 live.js가 바로 낸다
   chime("wake");
-  if (window.PNLive && PNLive.enabled()) { startLive(); return; }   // 3단계: Gemini Live 대화
   wakeGreet();
 }
 
@@ -819,17 +819,18 @@ async function liveExecute(utterance) {
 
 function startLive() {
   clearTimeout(wakeTimer);
-  setWakeState("listening", "연결 중… 말씀하셔도 돼요");
+  setWakeState("listening", "듣고 있어요 — 말씀하세요");
+  let liveSpoke = false;   // 연결 전에 실패했을 때 이미 말을 했는지
   PNLive.start({
-    // 마이크는 바로 열려 말을 모으지만, '띵'은 연결이 끝나 들을 준비가 됐을 때 live.js가 낸다
-    onReady: () => { if (wakeState === "listening" && !wakeHeard) setWakeState("listening", "듣고 있어요 — 말씀하세요"); },
+    // '띵'은 깨우자마자 live.js가 낸다 — 연결되는 동안의 말은 모아 두었다가 보낸다
     onUser: (t) => { wakeHeard = true; dashActivity(); if (wakeState !== "thinking") setWakeState("listening", t); },
     onTool: (u) => setWakeState("thinking", u),
     onAiStart: () => setWakeState("speaking", ""),
     onAi: (t) => { if (wakeState === "speaking") setWakeState("speaking", t); },
     onAiDone: () => { if (wakeState === "speaking") setWakeState("listening", ""); },
     execute: liveExecute,
-    onEnd: (reason, heard) => {
+    onEnd: (reason, heard, spoke) => {
+      if (reason === "fail") liveSpoke = spoke;
       if (reason === "fail" || liveStopping) return;   // 실패는 아래 catch가 대체한다
       // 잘못 깨어났다고 Gemini가 판단 — 종료음 없이 조용히 대기로
       wakeHeard = reason === "not_for_me" ? false : (wakeHeard || heard);
@@ -839,6 +840,13 @@ function startLive() {
   }, { score: wakeScore }).catch((e) => {
     console.warn("Gemini Live 연결 실패 — 브라우저 방식으로", e);
     if (!["listening", "thinking", "speaking"].includes(wakeState)) return;   // 그새 끝남
+    if (liveSpoke && "speechSynthesis" in window) {
+      // 이미 말했는데 연결이 안 됐다 — 그 말은 잃었으니 다시 말해 달라고 하고 브라우저 방식으로 듣는다
+      setWakeState("speaking", WAKE_RETRY_TEXT);
+      wakeNextReturn = "listen";
+      speak(WAKE_RETRY_TEXT);
+      return;
+    }
     wakeGreet();
   });
 }

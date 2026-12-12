@@ -57,6 +57,10 @@ let dashIdx = -1;
 let dashLayer = 0;
 let dashBrightAt = 0;
 let dashLock = null;
+// 화면 켜짐 유지 상태 — 센서 기록에 함께 남겨 화면이 꺼진 원인을 가른다(2026-12-12: 대시보드가 하루를 못 버팀)
+let dashLockState = "none";   // held | released | denied:<이름> | unsupported | none
+let dashLockReleases = 0;     // 대시보드가 열린 동안 시스템이 풀어 버린 횟수
+function dashLockInfo() { return { wakelock: dashLockState, lock_releases: dashLockReleases }; }
 let dashLastActivity = Date.now();
 const dashTimers = {};
 
@@ -207,8 +211,27 @@ function dashShift() {
 }
 
 async function dashAcquireLock() {
-  try { dashLock = await navigator.wakeLock?.request("screen"); } catch (_) { dashLock = null; }
+  if (!navigator.wakeLock) { dashLockState = "unsupported"; return; }
+  if (dashLock && !dashLock.released) return;
+  try {
+    const lock = await navigator.wakeLock.request("screen");
+    dashLock = lock;
+    dashLockState = "held";
+    // 시스템이 중간에 풀면(절전 모드·배터리 부족 등) 다시 요청한다 — 예전엔 탭을 다녀올 때만 다시 받아서,
+    // 한 번 풀리면 화면 자동 꺼짐이 그대로 동작했다
+    lock.addEventListener("release", () => {
+      if (dashLock !== lock) return;   // 우리가 닫으며 푼 것
+      dashLockState = "released";
+      dashLockReleases++;
+      if (dashOpen && !document.hidden) setTimeout(dashAcquireLock, 1000);
+    });
+  } catch (e) {
+    dashLock = null;
+    dashLockState = "denied:" + (e && e.name ? e.name : "error");   // 예: NotAllowedError(절전 모드)
+  }
 }
+// 1분마다 확인 — 풀렸거나 거절됐던 것을 다시 시도한다
+setInterval(() => { if (dashOpen && !document.hidden && (!dashLock || dashLock.released)) dashAcquireLock(); }, 60 * 1000);
 
 function openDashboard() {
   if (dashOpen) { dashActivity(); return; }
@@ -235,8 +258,10 @@ function closeDashboard() {
   dashOpen = false;
   dashEl.hidden = true;
   Object.values(dashTimers).forEach(clearInterval);
-  dashLock?.release().catch(() => {});
-  dashLock = null;
+  const lock = dashLock;
+  dashLock = null;        // 먼저 비워 release 이벤트가 '시스템이 풀었다'로 세지 않게
+  lock?.release().catch(() => {});
+  dashLockState = "none";
   dashLastActivity = Date.now();
   presenceStop();
   dashSetShade(0);

@@ -116,6 +116,12 @@ fi
 echo "→ 서버를 시작합니다"
 bash "$RUN"
 
+# 배터리 기록(화면이 꺼지는 원인 진단, 2026-12-12) — 서버와 따로 돌고, 이미 돌고 있으면 그대로 둔다
+if command -v termux-battery-status >/dev/null 2>&1 && ! tmux has-session -t photonest-battery 2>/dev/null; then
+  tmux new-session -d -s photonest-battery "bash '$PROJ/scripts/battery-log.sh'"
+  echo "→ 배터리 기록을 시작했습니다 (data/dashboard/battery-log.jsonl, 5분마다)"
+fi
+
 # 색인·모델 로딩 때문에 첫 응답까지 시간이 걸릴 수 있다
 printf "→ 기동 확인 중"
 _i=0

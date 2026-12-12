@@ -187,6 +187,16 @@ def test_sensor_log_keeps_numbers_only_and_is_capped(media, monkeypatch):
     assert "image" not in rows[0] and rows[0]["camera"] is True and "saved_at" in rows[0]
 
 
+def test_sensor_log_keeps_power_and_wakelock_state(media):
+    # 화면이 꺼지는 원인 진단(2026-12-12) — 배터리·충전·화면 켜짐 유지 상태를 함께 남긴다
+    import json
+    dashboard.sensor_log({"luma": 50, "battery": 41, "charging": False, "visible": True,
+                          "wakelock": "denied:NotAllowedError" + "x" * 100, "lock_releases": 2})
+    row = json.loads(dashboard._sensor_file().read_text().splitlines()[-1])
+    assert (row["battery"], row["charging"], row["visible"], row["lock_releases"]) == (41, False, True, 2)
+    assert row["wakelock"].startswith("denied:NotAllowedError") and len(row["wakelock"]) == 40
+
+
 def test_album_source(media, monkeypatch):
     media("p1", "2021-07-03T10:00:00", place="Seoul 종로구 서울")
     media("p2", "2019-01-01T10:00:00")

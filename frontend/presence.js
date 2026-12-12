@@ -126,6 +126,10 @@ function presShadeFor(luma) {
   return 0;
 }
 
+// 배터리 — 화면이 꺼지는 원인(충전기를 꽂아도 배터리가 줄어 절전 모드로 들어감, 2026-12-12)을 가르려고 함께 남긴다
+let presBattery = null;
+navigator.getBattery?.().then((b) => { presBattery = b; }).catch(() => {});
+
 // 기준을 맞추기 위한 수치만 보낸다 — 영상·사진은 보내지 않는다
 function presReport(opts) {
   const s = presStream?.getVideoTracks()[0]?.getSettings?.() || {};
@@ -137,6 +141,10 @@ function presReport(opts) {
     iso: typeof s.iso === "number" ? s.iso : null,
     shade: opts.autoLight ? presShadeFor(presLuma ?? 255) : null,
     camera: !!opts.camera, auto_light: !!opts.autoLight,
+    battery: presBattery ? Math.round(presBattery.level * 100) : null,
+    charging: presBattery ? presBattery.charging : null,
+    visible: !document.hidden,
+    ...(typeof dashLockInfo === "function" ? dashLockInfo() : {}),
   };
   presStats = { motionMax: 0, presence: 0 };
   fetch("/api/dashboard/sensor", {

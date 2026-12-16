@@ -126,6 +126,15 @@ function presShadeFor(luma) {
   return 0;
 }
 
+// 페이지 수명 진단(2026-12-16) — 대시보드 기록이 약 12시간마다 8시간씩 끊긴다. 페이지가 죽었다 다시 불리는지,
+// 메모리가 쌓이는지 가르려고 함께 남긴다. 다시 불린 횟수는 탭이 살아 있는 동안 sessionStorage에 센다
+const presPageStart = Date.now();
+let presPageLoads = null;
+try {
+  presPageLoads = Number(sessionStorage.getItem("pn-page-loads") || 0) + 1;
+  sessionStorage.setItem("pn-page-loads", String(presPageLoads));
+} catch (_) {}
+
 // 배터리 — 화면이 꺼지는 원인(충전기를 꽂아도 배터리가 줄어 절전 모드로 들어감, 2026-12-12)을 가르려고 함께 남긴다
 let presBattery = null;
 navigator.getBattery?.().then((b) => { presBattery = b; }).catch(() => {});
@@ -144,6 +153,10 @@ function presReport(opts) {
     battery: presBattery ? Math.round(presBattery.level * 100) : null,
     charging: presBattery ? presBattery.charging : null,
     visible: !document.hidden,
+    heap_mb: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1048576) : null,
+    page_min: Math.round((Date.now() - presPageStart) / 60000),
+    page_loads: presPageLoads,
+    wakes: window.PNLive ? PNLive.wakes : null,
     ...(typeof dashLockInfo === "function" ? dashLockInfo() : {}),
   };
   presStats = { motionMax: 0, presence: 0 };

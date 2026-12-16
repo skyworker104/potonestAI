@@ -459,7 +459,9 @@ def _sensor_file():
 def sensor_log(body: dict):
     keep = ("luma", "motion_max", "presence", "exposure", "iso", "shade", "camera", "auto_light",
             # 화면이 꺼지는 원인 진단(2026-12-12) — 배터리·충전·화면 켜짐 유지 상태
-            "battery", "charging", "visible", "lock_releases")
+            "battery", "charging", "visible", "lock_releases",
+            # 페이지 수명(2026-12-16) — 메모리·켜진 시간·다시 불린 횟수·깨운 횟수
+            "heap_mb", "page_min", "page_loads", "wakes")
     row = {"saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}
     row.update({k: body[k] for k in keep if k in body and isinstance(body[k], (int, float, bool, type(None)))})
     if isinstance(body.get("wakelock"), str):

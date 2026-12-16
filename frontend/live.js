@@ -106,7 +106,7 @@
 
   // ---------- 미리 받기(대기 중) — 깨운 뒤 기다림을 줄인다 ----------
   // 실사용(2026-12-07): '띵'까지 4.5~6.3초, 그중 토큰·이름 목록 받기 2.9~3.8초 → 대기 중에 받아 둔다
-  const P = { token: null, names: null, namesAt: 0, timer: null };
+  const P = { token: null, names: null, namesAt: 0, timer: null, out: null };
 
   async function fetchToken() {
     const r = await fetch("/api/voice/live-token", { method: "POST" });
@@ -115,12 +115,33 @@
     return { ...tok, at: performance.now() };
   }
 
-  async function freshNames() {
-    if (P.names && performance.now() - P.namesAt < NAMES_FRESH_MS) return P.names;
+  async function loadNames() {
     const [albums, persons] = await Promise.all([names("/api/albums", "albums"), names("/api/persons", "persons")]);
     P.names = { albums, persons }; P.namesAt = performance.now();
     return P.names;
   }
+  // 오래됐어도 있으면 바로 쓰고 뒤에서 새로 받는다 — 태블릿에서 목록 받기가 3~4초 걸려 연결을 붙잡았다(2026-12-16 기록)
+  async function freshNames() {
+    if (P.names) {
+      if (performance.now() - P.namesAt >= NAMES_FRESH_MS) loadNames().catch(() => {});
+      return P.names;
+    }
+    return loadNames();
+  }
+
+  // 답 음성·'띵'용 출력 — 페이지에 하나만 두고 계속 쓴다. 깨울 때마다 새로 만들면 안드로이드에서 켜지는 데
+  // 0.1~0.3초가 걸려 0.2초짜리 '띵'이 통째로 묻혔다(2026-12-16 사용자: "띵 소리가 안 나와")
+  function outCtx() {
+    if (!P.out || P.out.state === "closed") P.out = new AudioContext({ sampleRate: OUT_RATE });
+    if (P.out.state === "suspended") P.out.resume().catch(() => {});
+    return P.out;
+  }
+  let workletUrl = null;   // 마이크 처리 모듈 — 한 번 만든 주소를 계속 쓴다(깨울 때마다 새로 만들고 버리지 않게)
+  function workletModule() {
+    if (!workletUrl) workletUrl = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
+    return workletUrl;
+  }
+  let wakes = 0;   // 이 페이지에서 깨운 횟수 — 페이지 수명 진단(presence.js가 기록)
 
 
   /* 대기 중에 부른다(voice.js — 대기 진입·대화 끝). 토큰은 14분마다 새로 */
@@ -130,6 +151,7 @@
     if (getConfig().engine !== "live") return;
     if (available === null) await checkAvailable();
     if (!available) return;
+    try { outCtx(); } catch (_) {}
     freshNames().catch(() => {});
     if (!P.token || performance.now() - P.token.at > TOKEN_FRESH_MS - 60000) {
       try { P.token = await fetchToken(); } catch (_) { P.token = null; }
@@ -196,13 +218,16 @@
   // 안드로이드가 오디오를 통화 모드로 바꾸는 중이라 묻혔다 — 실사용 2026-12-06)
   function ding() {
     try {
-      const t = S.out.currentTime + 0.02, o = S.out.createOscillator(), g = S.out.createGain();
-      o.frequency.value = 1046;
-      g.gain.setValueAtTime(0.0001, t);
-      g.gain.exponentialRampToValueAtTime(0.25, t + 0.02);
-      g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-      o.connect(g).connect(S.out.destination);
-      o.start(t); o.stop(t + 0.25);
+      const ctx = S.out, t0 = ctx.currentTime + 0.08;   // 출력이 막 깨어날 여유
+      [[880, 0], [1320, 0.16]].forEach(([f, dt]) => {     // 두 음(올라감) — 알아듣기 쉽게, 약 0.4초
+        const o = ctx.createOscillator(), g = ctx.createGain(), t = t0 + dt;
+        o.frequency.value = f;
+        g.gain.setValueAtTime(0.0001, t);
+        g.gain.exponentialRampToValueAtTime(0.4, t + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+        o.connect(g).connect(ctx.destination);
+        o.start(t); o.stop(t + 0.25);
+      });
     } catch (_) { /* 소리 실패는 대화와 무관 */ }
   }
 
@@ -298,14 +323,14 @@
       // 깨우자마자 '띵' — 지금부터 말하면 된다(연결되는 동안의 말은 모아 두었다가 보낸다). 사용자 선택(2026-12-07):
       // '띵'까지 4.5~6.3초는 너무 느림 → 연결을 기다리지 않고 바로. 마이크를 연 뒤에 내면 안드로이드 오디오
       // 모드 전환에 묻혀(실사용) 답 음성과 같은 출력 컨텍스트로, 마이크를 열기 전에 낸다
-      S.out = new AudioContext({ sampleRate: OUT_RATE });
-      if (S.out.state === "suspended") S.out.resume().catch(() => {});
+      S.out = outCtx();
+      wakes++;
       ding();
-      log("ding");
+      log("ding", S.out.state);
       hooks.onListening?.();
-      // '띵'(0.25초)이 끝난 뒤 마이크를 연다 — 여는 순간의 오디오 모드 전환이 '띵'을 자르지 않게.
+      // '띵'(약 0.5초)이 끝난 뒤 마이크를 연다 — 여는 순간의 오디오 모드 전환이 '띵'을 자르지 않게.
       // 사람은 '띵'을 듣고 말을 시작하므로 이 사이의 말은 없다
-      await new Promise((r) => setTimeout(r, 260));
+      await new Promise((r) => setTimeout(r, 520));
       if (S !== me) throw new Error("취소됨");
       // 마이크를 연결보다 먼저 연다 — 연결되는 동안의 말도 모아서 보낸다
       const stream = await navigator.mediaDevices.getUserMedia({ audio: {
@@ -313,8 +338,7 @@
       if (S !== me) { stream.getTracks().forEach((t) => t.stop()); throw new Error("취소됨"); }
       S.stream = stream;
       S.mic = new AudioContext({ sampleRate: IN_RATE });
-      const url = URL.createObjectURL(new Blob([WORKLET], { type: "text/javascript" }));
-      await S.mic.audioWorklet.addModule(url);
+      await S.mic.audioWorklet.addModule(workletModule());
       const node = new AudioWorkletNode(S.mic, "pn-cap");
       node.port.onmessage = (e) => onMicFrame(e.data);
       S.mic.createMediaStreamSource(stream).connect(node);
@@ -379,7 +403,7 @@
     clearTimeout(s.idleTimer); clearTimeout(s.maxTimer);
     for (const src of s.sources) { try { src.stop(); } catch (_) {} }
     s.stream?.getTracks().forEach((t) => t.stop());
-    s.mic?.close().catch(() => {}); s.out?.close().catch(() => {});
+    s.mic?.close().catch(() => {});   // 출력(P.out)은 닫지 않는다 — 다음 깨움에 계속 쓴다
     if (s.ws && s.ws.readyState <= 1) { try { s.ws.close(1000); } catch (_) {} }
     if (s.turn.user || s.turn.ai || s.turn.tools.length) s.turns.push(s.turn);
     // 세션 요약 진단(태블릿 콘솔을 볼 수 없어서) — 대화 문장·지연·도구 시간
@@ -396,6 +420,7 @@
     // 이번 깨움에 Live를 쓸지 — 설정이 Live이고 서버에 키가 있을 때
     enabled: () => getConfig().engine === "live" && available === true && "AudioWorkletNode" in window,
     get active() { return !!S; },
+    get wakes() { return wakes; },
     start, stop, prepare,
   };
 })();

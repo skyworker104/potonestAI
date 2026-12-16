@@ -9,8 +9,9 @@ env.wasm.wasmPaths = `https://cdn.jsdelivr.net/npm/onnxruntime-web@${ORT_VERSION
 env.wasm.numThreads = 1; // 멀티스레드는 COOP/COEP 헤더가 필요 — 한 스레드로 충분
 
 // 태블릿 실측(2026-12-02): 0.5에서 감지율 29/29, 피아노 음악 중 오탐 약 5회/시간.
-// 오탐은 voice.js가 "말이 없으면 조용히 대기 복귀"로 흡수한다.
-const THRESHOLD = 0.5;
+// 실사용 4일(2026-12-12~16, 대화 기록): 0.5에서 잘못 깨어남 71번(점수 중앙값 0.52) — 0.58이면 약 6번.
+// 실제 부름 점수는 0.51~0.84(평균 0.67)라 가끔 한 번 더 불러야 할 수 있다. 사용자 결정으로 0.58.
+const THRESHOLD = 0.58;
 // 안드로이드의 소리 처리는 입력을 1.0으로 잘라 점수를 떨어뜨린다(실측) — 끈다.
 const CONSTRAINTS = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 

@@ -75,9 +75,9 @@ if [ -n "$SERVED" ] && [ "$SERVED" != "$PROJ" ]; then
   echo
 fi
 
-if tmux has-session -t "$SESSION" 2>/dev/null; then
+if tmux has-session -t "=$SESSION" 2>/dev/null; then   # "=": 정확한 이름만(앞부분이 같은 다른 세션과 혼동 금지)
   echo "→ 실행 중인 서버를 멈춥니다"
-  tmux kill-session -t "$SESSION" 2>/dev/null || true
+  tmux kill-session -t "=$SESSION" 2>/dev/null || true
 fi
 
 # tmux 세션이 없어도 고아가 포트를 쥐고 있을 수 있으므로 항상 확인한다
@@ -117,8 +117,11 @@ echo "→ 서버를 시작합니다"
 bash "$RUN"
 
 # 배터리 기록(화면이 꺼지는 원인 진단, 2026-12-12) — 서버와 따로 돌고, 이미 돌고 있으면 그대로 둔다
-if command -v termux-battery-status >/dev/null 2>&1 && ! tmux has-session -t photonest-battery 2>/dev/null; then
-  tmux new-session -d -s photonest-battery "bash '$PROJ/scripts/battery-log.sh'"
+# 세션 이름은 'photonest'로 시작하면 안 된다 — tmux가 앞부분만 맞아도 그 세션으로 알아들어, 서버가 없을 때
+# run-photonest.sh가 "이미 실행 중"이라며 서버를 띄우지 않았다(2026-12-16 실제 발생)
+tmux kill-session -t "=photonest-battery" 2>/dev/null || true   # 예전 이름 정리
+if command -v termux-battery-status >/dev/null 2>&1 && ! tmux has-session -t "=pn-battery" 2>/dev/null; then
+  tmux new-session -d -s pn-battery "bash '$PROJ/scripts/battery-log.sh'"
   echo "→ 배터리 기록을 시작했습니다 (data/dashboard/battery-log.jsonl, 5분마다)"
 fi
 

@@ -167,7 +167,7 @@ cat > "$HOME/run-photonest.sh" <<'EOF'
 # 한 번만 다른 곳을 쓰려면: PHOTOS_DIR=<proot 안 경로> bash ~/run-photonest.sh
 #   (proot 안 경로: 내부 공유저장소 = /media/shared , SD카드 = /media/sdcard)
 termux-wake-lock 2>/dev/null || true   # 화면 꺼져도 서버 유지
-if tmux has-session -t photonest 2>/dev/null; then
+if tmux has-session -t =photonest 2>/dev/null; then   # "=": 정확한 이름만(앞부분이 같은 세션과 혼동 금지)
   echo "이미 실행 중입니다 — tmux attach -t photonest"
   exit 0
 fi

@@ -3,7 +3,7 @@
 #
 # 왜: 대시보드를 켜 두어도 화면이 하루를 못 버팀(2026-12-12). 충전기를 꽂은 채 "충전 안 함·−300mA"로
 # 배터리가 줄고 있었다 → 절전 모드가 화면 켜짐 유지를 거절하는지 확인하려면, 화면이 꺼져 브라우저 기록이
-# 끊긴 동안의 배터리 변화도 있어야 한다. restart.sh가 tmux 세션 photonest-battery로 띄운다.
+# 끊긴 동안의 배터리 변화도 있어야 한다. restart.sh가 tmux 세션 pn-battery로 띄운다('photonest'로 시작하는 이름은 서버 세션과 혼동된다).
 #   한 줄: {"saved_at": "2026-12-12 21:15:00", "level": 76, "plugged": "PLUGGED_AC",
 #           "status": "NOT_CHARGING", "current_ma": -300, "temp": 27.1}
 set -u

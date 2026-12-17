@@ -65,6 +65,27 @@ async function pollStatus() {
   _pollTimer = setTimeout(pollStatus, 1500);
 }
 
+/* ---------------- 새 버전 알림 ----------------
+   화면이 예전 코드로 남아 있으면(2026-12-17: 새로고침했다는데 닷새 전 코드가 돌고 있었다) 맨 위에 안내를 띄운다.
+   누르면 새로고침 — 누르는 동작이 터치라서 새로고침 뒤 '헤이 포토' 대기도 바로 켤 수 있다. */
+const PN_BUILD = Number(document.querySelector('meta[name="pn-build"]')?.content) || 0;
+async function checkNewVersion() {
+  try {
+    const { build } = await (await fetch("/api/version", { cache: "no-store" })).json();
+    if (!PN_BUILD || !build || build === PN_BUILD || document.getElementById("pn-update")) return;
+    const b = document.createElement("button");
+    b.id = "pn-update";
+    b.textContent = "🔄 새 버전이 있어요 — 눌러서 새로고침";
+    b.style.cssText = "position:fixed;top:10px;left:50%;transform:translateX(-50%);z-index:100000;" +
+      "padding:12px 20px;border-radius:24px;border:0;background:#4f8cff;color:#fff;font:600 16px/1.2 sans-serif;" +
+      "box-shadow:0 4px 18px rgba(0,0,0,.4)";
+    b.onclick = (e) => { e.stopPropagation(); location.reload(); };
+    document.body.appendChild(b);
+  } catch (_) { /* 서버가 잠깐 없을 때 — 다음에 다시 */ }
+}
+setTimeout(checkNewVersion, 30 * 1000);
+setInterval(checkNewVersion, 5 * 60 * 1000);
+
 /* ---------------- 뷰 라우터 ---------------- */
 const VIEW_TITLES = {
   photos: "사진", map: "지도", albums: "앨범", favorites: "즐겨찾기",

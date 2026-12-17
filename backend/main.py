@@ -1604,6 +1604,27 @@ def thumb(item_id: str):
 _ASSET_V = re.compile(r"([\w.\-/]+\.(?:js|css))\?v=[^\"']*")
 
 
+def _frontend_build():
+    """화면 파일들의 가장 최근 수정 시각 — 화면이 예전 코드로 남아 있는지 가리는 버전 번호.
+
+    2026-12-17: 태블릿에서 '새로고침했다'는데 대화 기록상 화면은 닷새 전 코드로 돌고 있었다(새 기록 항목이 없고
+    감지 기준·'띵'이 그대로). 화면이 자기 버전과 서버 버전을 비교해 다르면 새로고침 안내를 띄운다.
+    """
+    newest = 0
+    for p in FRONTEND_DIR.glob("*"):
+        if p.suffix in (".js", ".css", ".html"):
+            try:
+                newest = max(newest, int(p.stat().st_mtime))
+            except OSError:
+                pass
+    return newest
+
+
+@app.get("/api/version")
+def version():
+    return {"build": _frontend_build()}
+
+
 def _stamped_index(page="index.html"):
     """index.html의 ?v= 를 파일의 실제 수정시각으로 바꿔 내보낸다.
 
@@ -1621,7 +1642,7 @@ def _stamped_index(page="index.html"):
         except OSError:
             return m.group(0)  # 없는 파일은 그대로 둔다
 
-    return _ASSET_V.sub(stamp, html)
+    return _ASSET_V.sub(stamp, html).replace("__PN_BUILD__", str(_frontend_build()))
 
 
 @app.get("/", response_class=HTMLResponse)

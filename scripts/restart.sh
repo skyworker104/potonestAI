@@ -116,13 +116,17 @@ fi
 echo "→ 서버를 시작합니다"
 bash "$RUN"
 
-# 배터리 기록(화면이 꺼지는 원인 진단, 2026-12-12) — 서버와 따로 돌고, 이미 돌고 있으면 그대로 둔다
+# 배터리 기록(2026-12-12~17)은 없앴다 — 5분마다 Termux:API를 불러 그때마다 소리가 났고(사용자 보고),
+# 배터리는 화면이 꺼지는 원인이 아닌 것으로 확인됐다(배터리 %는 대시보드 기록에도 남는다). 돌고 있으면 끈다.
+tmux kill-session -t "=photonest-battery" 2>/dev/null || true
+tmux kill-session -t "=pn-battery" 2>/dev/null || true
+
+# 서버 감시 — 1분마다 살아 있는지만 보고 3분 연속 무응답이면 이 스크립트로 다시 켠다(사용자 요청 2026-12-17).
 # 세션 이름은 'photonest'로 시작하면 안 된다 — tmux가 앞부분만 맞아도 그 세션으로 알아들어, 서버가 없을 때
 # run-photonest.sh가 "이미 실행 중"이라며 서버를 띄우지 않았다(2026-12-16 실제 발생)
-tmux kill-session -t "=photonest-battery" 2>/dev/null || true   # 예전 이름 정리
-if command -v termux-battery-status >/dev/null 2>&1 && ! tmux has-session -t "=pn-battery" 2>/dev/null; then
-  tmux new-session -d -s pn-battery "bash '$PROJ/scripts/battery-log.sh'"
-  echo "→ 배터리 기록을 시작했습니다 (data/dashboard/battery-log.jsonl, 5분마다)"
+if ! tmux has-session -t "=pn-watchdog" 2>/dev/null; then
+  tmux new-session -d -s pn-watchdog "bash '$PROJ/scripts/watchdog.sh'"
+  echo "→ 서버 감시를 시작했습니다 (1분마다 확인, 꺼져 있을 때만 다시 켬 — data/dashboard/watchdog.log)"
 fi
 
 # 색인·모델 로딩 때문에 첫 응답까지 시간이 걸릴 수 있다

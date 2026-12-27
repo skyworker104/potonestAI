@@ -187,6 +187,23 @@ def test_sensor_log_keeps_numbers_only_and_is_capped(media, monkeypatch):
     assert "image" not in rows[0] and rows[0]["camera"] is True and "saved_at" in rows[0]
 
 
+def test_display_photo_is_screen_sized_and_cached(media, tmp_path, monkeypatch):
+    # 대시보드는 원본 대신 화면 크기 사진 — 원본을 30초마다 그리면 크롬이 12시간 25분째 꺼졌다(2026-12-27)
+    from PIL import Image
+    from backend import indexer
+    photos = tmp_path / "photos"
+    (photos / "2023").mkdir(parents=True)
+    Image.new("RGB", (4000, 3000), (120, 80, 40)).save(photos / "2023" / "big.jpg")
+    monkeypatch.setattr(indexer, "PHOTOS_DIR", photos)
+    media("big", "2023-05-05T10:00:00", path="2023/big.jpg")
+    r = dashboard.display_photo("big")
+    out = dashboard._display_dir() / "big.jpg"
+    assert str(r.path) == str(out) and max(Image.open(out).size) == dashboard.DISPLAY_MAX
+    assert str(dashboard.display_photo("big").path) == str(out)       # 두 번째는 저장본 그대로
+    assert dashboard.display_photo("../etc").status_code == 400
+    assert dashboard.display_photo("nope").status_code == 404
+
+
 def test_sensor_log_keeps_power_and_wakelock_state(media):
     # 화면이 꺼지는 원인 진단(2026-12-12) — 배터리·충전·화면 켜짐 유지 상태를 함께 남긴다
     import json

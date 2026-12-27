@@ -406,6 +406,46 @@ def todays_photos(today, weather_code=None):
 ALBUM_LIMIT = 300
 
 
+# ---------- 대시보드용 화면 크기 사진 ----------
+# 2026-12-27: 대시보드를 켜 두면 크롬이 '정확히' 페이지 745분(12시간 25분)째에 꺼져 홈 화면으로 돌아갔다(12/18~27
+# 15번 모두). JS 메모리(10~33MB)·깨운 횟수와 무관하고 시간에 정확히 비례 → 30초마다 원본 사진(수천만 화소, 풀면
+# 한 장 수십 MB — JS 메모리에 잡히지 않음)을 불러 그리는 것이 쌓인 것으로 본다(약 1,490장째). 화면 크기로 줄여 준다.
+DISPLAY_MAX = 1920   # 태블릿 화면 긴 변
+
+
+def _display_dir():
+    return db.DATA_DIR / "dashboard" / "display"
+
+
+@router.get("/api/dashboard/photo/{media_id}.jpg")
+def display_photo(media_id: str):
+    from fastapi.responses import FileResponse, JSONResponse
+    if not re.fullmatch(r"[\w\-]+", media_id or ""):
+        return JSONResponse({"error": "bad id"}, status_code=400)
+    out = _display_dir() / f"{media_id}.jpg"
+    if out.is_file():
+        return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+    with db.conn() as c:
+        row = c.execute("SELECT path FROM media WHERE id = ?", (media_id,)).fetchone()
+    if not row:
+        return JSONResponse({"error": "not found"}, status_code=404)
+    from . import indexer
+    src = (indexer.PHOTOS_DIR / row["path"]).resolve()
+    if not str(src).startswith(str(indexer.PHOTOS_DIR.resolve())) or not src.is_file():
+        return JSONResponse({"error": "not found"}, status_code=404)
+    try:
+        from PIL import Image
+        img = indexer.ImageOps.exif_transpose(Image.open(src)).convert("RGB")
+        img.thumbnail((DISPLAY_MAX, DISPLAY_MAX))
+        out.parent.mkdir(parents=True, exist_ok=True)
+        tmp = out.with_suffix(".tmp")
+        img.save(tmp, "JPEG", quality=85)
+        tmp.replace(out)   # 만들다 끊겨도 반쪽 파일이 남지 않게
+    except Exception:
+        return FileResponse(src)   # 줄이지 못하면 원본(예전과 같다)
+    return FileResponse(out, media_type="image/jpeg", headers={"Cache-Control": "max-age=86400"})
+
+
 def album_photos(album_id, today):
     """사용자가 고른 대시보드 앨범의 사진 — 날마다 순서를 섞는다. 앨범이 없거나 비면 None.
 
@@ -461,7 +501,8 @@ def sensor_log(body: dict):
             # 화면이 꺼지는 원인 진단(2026-12-12) — 배터리·충전·화면 켜짐 유지 상태
             "battery", "charging", "visible", "lock_releases",
             # 페이지 수명(2026-12-16) — 메모리·켜진 시간·다시 불린 횟수·깨운 횟수
-            "heap_mb", "page_min", "page_loads", "wakes")
+            "heap_mb", "page_min", "page_loads", "wakes",
+            "photos_shown")   # 2026-12-27 — 크롬이 꺼지는 게 보여 준 사진 수에 따른 것인지
     row = {"saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}
     row.update({k: body[k] for k in keep if k in body and isinstance(body[k], (int, float, bool, type(None)))})
     if isinstance(body.get("wakelock"), str):

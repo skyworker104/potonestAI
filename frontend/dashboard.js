@@ -60,7 +60,8 @@ let dashLock = null;
 // 화면 켜짐 유지 상태 — 센서 기록에 함께 남겨 화면이 꺼진 원인을 가른다(2026-12-12: 대시보드가 하루를 못 버팀)
 let dashLockState = "none";   // held | released | denied:<이름> | unsupported | none
 let dashLockReleases = 0;     // 대시보드가 열린 동안 시스템이 풀어 버린 횟수
-function dashLockInfo() { return { wakelock: dashLockState, lock_releases: dashLockReleases }; }
+let dashShown = 0;            // 이 페이지에서 보여 준 사진 수 — 크롬이 꺼지는 게 장수에 따른 것인지 가른다(2026-12-27)
+function dashLockInfo() { return { wakelock: dashLockState, lock_releases: dashLockReleases, photos_shown: dashShown }; }
 let dashLastActivity = Date.now();
 const dashTimers = {};
 
@@ -195,12 +196,14 @@ function dashNextPhoto() {
     // 가로로 넓은 사진은 화면을 꽉 채우고, 세로·정사각 사진은 잘리지 않게 전체를 보인다
     next.style.objectFit = p.width && p.height && p.width / p.height >= 1.2 ? "cover" : "contain";
     next.classList.add("show");
+    dashShown++;
     imgs[dashLayer].classList.remove("show");
     dashLayer = 1 - dashLayer;
     dashQ(".dash-reason").textContent = p.reason || "";
   };
   next.onerror = () => { if (dashOpen && photos.length > 1) setTimeout(dashNextPhoto, 500); };
-  next.src = `/media/${encodeURIComponent(p.path)}`;
+  // 화면 크기로 줄인 사진 — 원본을 30초마다 그리면 크롬이 약 12시간 25분째에 꺼졌다(2026-12-27, backend/dashboard.py)
+  next.src = `/api/dashboard/photo/${encodeURIComponent(p.id)}.jpg`;
 }
 
 function dashShift() {

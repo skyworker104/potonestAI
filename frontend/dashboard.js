@@ -30,9 +30,29 @@ function dashGetConfig() {
   try { saved = JSON.parse(localStorage.getItem("pn-dash") || "{}"); } catch (_) {}
   return dashClampConfig(saved);
 }
-function dashSetConfig(c) {
+// 서버 설정과 맞춘다(2026-12-29) — 설정이 브라우저마다 따로라 액자 앱으로 옮기자 카메라가 꺼진 채 돌았다.
+// 서버에 있으면 그걸 쓰고, 없으면(처음) 이 기기 설정을 서버로 올린다
+async function dashSyncConfig() {
+  try {
+    const server = await (await fetch("/api/dashboard/config", { cache: "no-store" })).json();
+    let local = null;
+    try { local = localStorage.getItem("pn-dash"); } catch (_) {}
+    if (server && Object.keys(server).length) {
+      if (JSON.stringify(dashClampConfig(server)) !== JSON.stringify(dashGetConfig())) dashSetConfig(server, false);
+    } else if (local) {
+      fetch("/api/dashboard/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: local }).catch(() => {});
+    }
+  } catch (_) { /* 서버가 잠깐 없을 때 — 이 기기 설정으로 */ }
+}
+document.addEventListener("DOMContentLoaded", dashSyncConfig);
+
+function dashSetConfig(c, toServer = true) {
   const cfg = dashClampConfig(c);
   try { localStorage.setItem("pn-dash", JSON.stringify(cfg)); } catch (_) {}
+  if (toServer) {
+    fetch("/api/dashboard/config", { method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(cfg) }).catch(() => {});
+  }
   dashFetchedAt = 0; // 출처가 바뀌었을 수 있다 — 다음에 다시 받는다
   if (dashOpen) {   // 열려 있으면 사진 간격·출처·카메라를 바로 바꾼다
     clearInterval(dashTimers.roll);

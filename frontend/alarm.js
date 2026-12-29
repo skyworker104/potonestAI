@@ -63,6 +63,11 @@
     if (typeof dashActivity === "function") dashActivity();   // 어두운 대시보드를 밝힌다
     beep();
     if (typeof speak === "function") speak("알람 시간이에요.");
+    // '헤이 포토' 없이 바로 듣는다 — "알람 종료", "꺼", "그만"으로 끌 수 있게(사용자 요청 2026-12-29)
+    try {
+      if (typeof listenMode !== "undefined" && listenMode === "wake" && typeof wakeState !== "undefined"
+          && wakeState === "standby" && typeof wakeUp === "function") setTimeout(() => { if (ringing) wakeUp(); }, 1200);
+    } catch (_) {}
     ringing.timer = setInterval(() => {
       if (!ringing) return;
       if (Date.now() > ringing.until) { stop(); return; }

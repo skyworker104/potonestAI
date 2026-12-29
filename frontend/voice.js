@@ -185,7 +185,7 @@ function tryUICommand(text) {
   const t = text.replace(/\s/g, "");
 
   // 알람이 울리는 중 — "알람 꺼", "그만", "됐어"는 여기서 바로 끈다(서버는 이미 '끝남'으로 알고 있다)
-  if (window.PNAlarm && PNAlarm.ringing && /(알람|타이머|그만|꺼|끄|멈춰|됐어|일어났)/.test(t)) {
+  if (window.PNAlarm && PNAlarm.ringing && /(알람|타이머|그만|꺼|끄|멈춰|됐어|일어났|종료|정지|스톱|stop)/i.test(t)) {
     PNAlarm.stop();
     speak("알람을 껐어요.");
     return true;
@@ -834,7 +834,12 @@ function startLive() {
   let liveSpoke = false;   // 연결 전에 실패했을 때 이미 말을 했는지
   PNLive.start({
     // '띵'은 깨우자마자 live.js가 낸다 — 연결되는 동안의 말은 모아 두었다가 보낸다
-    onUser: (t) => { wakeHeard = true; dashActivity(); if (wakeState !== "thinking") setWakeState("listening", t); },
+    onUser: (t) => {
+      wakeHeard = true; dashActivity();
+      // 알람이 울리는 중 "알람 종료", "꺼", "그만"이 들리면 AI 답을 기다리지 않고 바로 끈다(2026-12-29)
+      if (window.PNAlarm && PNAlarm.ringing && /(종료|꺼|끄|그만|멈춰|정지|스톱|됐어|일어났)/i.test(t)) PNAlarm.stop();
+      if (wakeState !== "thinking") setWakeState("listening", t);
+    },
     onTool: (u) => setWakeState("thinking", u),
     onAiStart: () => setWakeState("speaking", ""),
     onAi: (t) => { if (wakeState === "speaking") setWakeState("speaking", t); },

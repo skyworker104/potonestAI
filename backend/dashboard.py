@@ -406,6 +406,35 @@ def todays_photos(today, weather_code=None):
 ALBUM_LIMIT = 300
 
 
+# ---------- 대시보드 설정(서버 저장) ----------
+# 2026-12-29: 설정이 브라우저마다 따로(localStorage)라, 크롬에서 켠 '카메라로 사람이 오면 밝게'가 액자 앱으로 옮기자
+# 꺼진 채(기본값) 돌아 어두워진 화면이 다시 밝아지지 않았다. 서버에도 두어 크롬·앱·다른 기기가 같은 설정을 쓴다.
+#   data/dashboard/config.json = {"idle": 5, "dim": 10, "roll": 30, "source": "recommend", "album": null,
+#                                 "camera": true, "autoLight": true}
+_CONFIG_KEYS = ("idle", "dim", "roll", "source", "album", "camera", "autoLight")
+
+
+def _config_file():
+    return db.DATA_DIR / "dashboard" / "config.json"
+
+
+@router.get("/api/dashboard/config")
+def get_config():
+    try:
+        return json.loads(_config_file().read_text(encoding="utf-8"))
+    except (FileNotFoundError, ValueError, OSError):
+        return {}
+
+
+@router.post("/api/dashboard/config")
+def save_config(body: dict):
+    cfg = {k: body[k] for k in _CONFIG_KEYS if k in body and isinstance(body[k], (int, float, bool, str, type(None)))}
+    f = _config_file()
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps(cfg, ensure_ascii=False), encoding="utf-8")
+    return cfg
+
+
 # ---------- 대시보드용 화면 크기 사진 ----------
 # 2026-12-27: 대시보드를 켜 두면 크롬이 '정확히' 페이지 745분(12시간 25분)째에 꺼져 홈 화면으로 돌아갔다(12/18~27
 # 15번 모두). JS 메모리(10~33MB)·깨운 횟수와 무관하고 시간에 정확히 비례 → 30초마다 원본 사진(수천만 화소, 풀면

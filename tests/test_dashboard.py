@@ -204,6 +204,14 @@ def test_display_photo_is_screen_sized_and_cached(media, tmp_path, monkeypatch):
     assert dashboard.display_photo("nope").status_code == 404
 
 
+def test_config_saved_on_server(media):
+    # 설정이 브라우저마다 따로라 액자 앱에서 카메라가 꺼진 채 돌았다(2026-12-29) — 서버에도 둔다
+    assert dashboard.get_config() == {}
+    saved = dashboard.save_config({"camera": True, "autoLight": True, "idle": 5, "evil": "x", "album": None})
+    assert saved == {"camera": True, "autoLight": True, "idle": 5, "album": None}
+    assert dashboard.get_config() == saved
+
+
 def test_sensor_log_keeps_power_and_wakelock_state(media):
     # 화면이 꺼지는 원인 진단(2026-12-12) — 배터리·충전·화면 켜짐 유지 상태를 함께 남긴다
     import json

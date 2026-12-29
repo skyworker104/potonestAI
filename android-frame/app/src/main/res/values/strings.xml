@@ -13,5 +13,7 @@
     <string name="settings_close">닫기</string>
     <string name="launcher_pick">홈 화면 앱으로 \"PhotoNest 액자\"를 골라 주세요</string>
     <string name="termux_perm">Termux 연결 권한이 없어요. 설정에서 허용하고, Termux의 ~/.termux/termux.properties에 allow-external-apps=true를 넣어 주세요.</string>
-    <string name="server_start_sent">Termux에 서버 시작을 요청했어요.</string>
+    <string name="server_start_sent">Termux를 열어 서버를 켜는 중이에요. 잠시 뒤 돌아와요.</string>
+    <string name="settings_overlay">다른 앱 위에 표시 허용(Termux를 연 뒤 자동으로 돌아오기)</string>
+    <string name="settings_overlay_ok">다른 앱 위에 표시 — 허용됨</string>
 </resources>

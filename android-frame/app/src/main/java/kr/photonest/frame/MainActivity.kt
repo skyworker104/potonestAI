@@ -140,8 +140,33 @@ class MainActivity : Activity() {
     private fun has(p: String) = checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
     private fun askPermissions() {
-        val need = listOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA, TERMUX_PERMISSION).filterNot(::has)
+        val want = mutableListOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.CAMERA)
+        if (termuxCommandSupported()) want += TERMUX_PERMISSION
+        val need = want.filterNot(::has)
         if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), REQ_START)
+    }
+
+    /** RUN_COMMAND는 F-Droid·GitHub판 Termux에만 있다 — 구글 플레이판에는 권한 자체가 없다(2026-12-29 태블릿 확인). */
+    private fun termuxCommandSupported() = try {
+        packageManager.getPermissionInfo(TERMUX_PERMISSION, 0); true
+    } catch (e: PackageManager.NameNotFoundException) { false }
+
+    /**
+     * 명령을 보낼 수 없는 Termux(플레이판)면 Termux 앱을 잠깐 연다 — 열리면 ~/.bashrc가 ~/.photonest-autostart.sh를 읽어
+     * 서버가 꺼져 있을 때만 켠다. 몇 초 뒤 액자 화면으로 돌아온다('다른 앱 위에 표시' 권한이 있어야 확실히 돌아온다).
+     */
+    private fun openTermuxToStart(quiet: Boolean): Boolean {
+        val i = packageManager.getLaunchIntentForPackage("com.termux")
+        if (i == null) { overlay.text = getString(R.string.no_termux); return false }
+        startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        if (!quiet) Toast.makeText(this, R.string.server_start_sent, Toast.LENGTH_SHORT).show()
+        main.postDelayed({
+            try {
+                startActivity(Intent(this, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT))
+            } catch (e: Exception) { Log.w(TAG, "return to frame failed", e) }
+        }, RETURN_MS)
+        return true
     }
 
     override fun onRequestPermissionsResult(code: Int, perms: Array<out String>, results: IntArray) {
@@ -194,10 +219,10 @@ class MainActivity : Activity() {
 
     /** Termux에 restart.sh 실행을 요청한다 — Termux 쪽에 allow-external-apps=true가 있어야 받는다. */
     private fun startTermuxServer(quiet: Boolean): Boolean {
+        if (!termuxCommandSupported()) return openTermuxToStart(quiet)
         if (!has(TERMUX_PERMISSION)) {
             if (!quiet) Toast.makeText(this, R.string.termux_perm, Toast.LENGTH_LONG).show()
-            overlay.text = getString(R.string.no_termux)
-            return false
+            return openTermuxToStart(quiet = true)
         }
         return try {
             val i = Intent("com.termux.RUN_COMMAND").apply {
@@ -243,8 +268,16 @@ class MainActivity : Activity() {
         val launcher = CheckBox(this).apply { text = getString(R.string.settings_launcher); isChecked = isLauncherOn() }
         val start = Button(this).apply { text = getString(R.string.settings_start_server); setOnClickListener { startTermuxServer(quiet = false) } }
         val reload = Button(this).apply { text = getString(R.string.settings_reload); setOnClickListener { load() } }
+        // Termux를 열었다가 액자로 돌아오려면 백그라운드에서 화면을 띄울 수 있어야 한다
+        val overlayPerm = Button(this).apply {
+            text = getString(if (Settings.canDrawOverlays(this@MainActivity)) R.string.settings_overlay_ok else R.string.settings_overlay)
+            isEnabled = !Settings.canDrawOverlays(this@MainActivity)
+            setOnClickListener {
+                startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:$packageName")))
+            }
+        }
         box.addView(TextView(this).apply { text = getString(R.string.settings_server) })
-        box.addView(url); box.addView(launcher); box.addView(start); box.addView(reload)
+        box.addView(url); box.addView(launcher); box.addView(start); box.addView(reload); box.addView(overlayPerm)
         AlertDialog.Builder(this)
             .setTitle(R.string.settings)
             .setView(box)
@@ -309,6 +342,7 @@ class MainActivity : Activity() {
         const val DEFAULT_URL = "http://localhost:8765"
         private const val WATCH_MS = 30_000L
         private const val START_GAP_MS = 3 * 60_000L
+        private const val RETURN_MS = 7_000L   // Termux를 연 뒤 액자로 돌아오기까지
         private const val REQ_START = 1
         private const val REQ_MEDIA = 2
         private const val TERMUX_PERMISSION = "com.termux.permission.RUN_COMMAND"

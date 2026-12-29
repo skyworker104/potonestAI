@@ -135,6 +135,19 @@ try {
   sessionStorage.setItem("pn-page-loads", String(presPageLoads));
 } catch (_) {}
 
+// 페이지가 끝나는 순간 — 2026-12-29: 사진을 줄인 뒤에도 정확히 745분째 꺼짐 → 메모리 아님. 크롬이 스스로 닫는지
+// (pagehide·freeze가 옴) 안드로이드가 죽이는지(아무 신호 없음) 가른다
+function presBeacon(event, extra) {
+  try {
+    navigator.sendBeacon("/api/dashboard/sensor", new Blob([JSON.stringify({
+      event, page_min: Math.round((Date.now() - presPageStart) / 60000), ...extra,
+    })], { type: "application/json" }));
+  } catch (_) {}
+}
+window.addEventListener("pagehide", (e) => presBeacon("pagehide", { persisted: !!e.persisted }));
+document.addEventListener("freeze", () => presBeacon("freeze"));
+document.addEventListener("visibilitychange", () => { if (document.hidden) presBeacon("hidden"); });
+
 // 배터리 — 화면이 꺼지는 원인(충전기를 꽂아도 배터리가 줄어 절전 모드로 들어감, 2026-12-12)을 가르려고 함께 남긴다
 let presBattery = null;
 navigator.getBattery?.().then((b) => { presBattery = b; }).catch(() => {});

@@ -507,6 +507,11 @@ def sensor_log(body: dict):
     row.update({k: body[k] for k in keep if k in body and isinstance(body[k], (int, float, bool, type(None)))})
     if isinstance(body.get("wakelock"), str):
         row["wakelock"] = body["wakelock"][:40]
+    # 페이지가 끝나는 신호(pagehide·freeze·hidden, 2026-12-29) — 크롬이 닫는지 안드로이드가 죽이는지
+    if isinstance(body.get("event"), str):
+        row["event"] = body["event"][:20]
+        if isinstance(body.get("persisted"), bool):
+            row["persisted"] = body["persisted"]
     f = _sensor_file()
     f.parent.mkdir(parents=True, exist_ok=True)
     lines = f.read_text(encoding="utf-8").splitlines() if f.exists() else []

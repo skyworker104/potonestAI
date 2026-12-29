@@ -362,7 +362,11 @@ function handleUtterance(text, from) {
   utterChannel = from || "voice";
   // 말을 걸면 쓰는 중 — 대시보드는 닫고 그 명령의 화면으로 간다("대시보드 …"는 아래에서 처리)
   dashActivity();
-  if (isDashboardOpen() && !/(대시보드|대기\s*화면)/.test(text)) closeDashboard();
+  // 알람·타이머는 대시보드를 그대로 두고 왼쪽 위에 남은 시간만 띄운다(사용자 요청 2026-12-29) —
+  // "10분 뒤 알람", "알람 꺼", 그리고 "몇 분 뒤로 맞출까요?"에 대한 대답("10분", "1시간 반")도
+  const keepDash = /(대시보드|대기\s*화면|알람|타이머|알려\s*줘|깨워\s*줘|울려\s*줘)/.test(text)
+    || /^\s*(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)\s*(시간|분|초)?(\s*\d*\s*(분|초))?\s*(뒤|후|있다가)?\s*(에|요|이요)?\s*[.!?]?\s*$/.test(text);
+  if (isDashboardOpen() && !keepDash) closeDashboard();
   const msg = addMsg(text, "user");
   if (from === "phone") {
     const b = document.createElement("span");

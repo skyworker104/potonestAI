@@ -13,7 +13,8 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from . import (appdist, cleanup, commands, dashboard, db, immich, indexer, llm, playback,
-               query_frame, remote, search, storage, takeout, upload, voice_live, wakeword, convlog)
+               query_frame, remote, search, storage, takeout, upload, voice_live, wakeword, convlog,
+               alarms)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = BASE_DIR / "frontend"
@@ -27,6 +28,7 @@ app.include_router(takeout.router)
 app.include_router(wakeword.router)
 app.include_router(voice_live.router)
 app.include_router(convlog.router)
+app.include_router(alarms.router)
 app.include_router(dashboard.router)
 # Immich 공식 앱 호환 계층 — /immich/api 아래에 따로 붙는다 (경로 충돌 방지).
 # 앱은 /.well-known/immich을 보고 그 주소를 찾아간다 (backend/immich/__init__.py).
@@ -783,6 +785,11 @@ def _chat(req: ChatRequest):
     token = _filename_token(message)
     if token:
         return _filename_lookup(token, ls)
+
+    # 알람·타이머 — "10분 뒤 알람", "알람 설정해줘"(시간을 되묻고 다음 말로), "알람 꺼" (2026-12-29)
+    alarm = alarms.handle(message, ls)
+    if alarm:
+        return alarm
 
     # 화면 조작 명령 — 브라우저 규칙이 못 잡은 '동작 같은 말'은 AI가 검색·동작·되묻기를 고른다.
     # 검색이면 None이 돌아와 아래 검색 흐름을 그대로 탄다.

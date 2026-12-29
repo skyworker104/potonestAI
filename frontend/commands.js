@@ -98,6 +98,13 @@ function runCommand(name, p = {}) {
       openDashboard();
       speak("대기 화면이에요.");
       return true;
+    // 알람 — 서버(backend/alarms.py)가 맞추거나 끈 뒤 화면을 갱신한다. 답은 서버 문구를 sendToAI가 말한다
+    case "alarm_set":
+      if (window.PNAlarm) PNAlarm.refresh();
+      return true;
+    case "alarm_cancel":
+      if (window.PNAlarm) { PNAlarm.stop(); PNAlarm.refresh(); }
+      return true;
     default:
       return false;
   }

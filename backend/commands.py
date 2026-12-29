@@ -36,6 +36,9 @@ ACTIONS = {
     "photo_info": {"desc": "사진 상세 정보·촬영 위치 보이기/숨기기", "params": {"show": "true|false"}},
     "help": {"desc": "사용법·예시 보여 주기", "params": {}},
     "open_dashboard": {"desc": "대기 화면 대시보드(시계·날씨·오늘의 추천 사진) 열기", "params": {}},
+    # 알람·타이머는 main._chat이 분류 전에 alarms.handle로 먼저 처리한다(시간 읽기·되묻기) — 여기선 화면 갱신용
+    "alarm_set": {"desc": "알람·타이머 맞추기(시간은 서버가 말에서 읽는다)", "params": {}},
+    "alarm_cancel": {"desc": "알람·타이머 끄기", "params": {}},
 }
 
 # 동작처럼 보이는 말 — 이게 없으면 AI를 부르지 않고 바로 검색한다(검색 지연을 늘리지 않게).

@@ -184,6 +184,13 @@ const ORDINALS = {
 function tryUICommand(text) {
   const t = text.replace(/\s/g, "");
 
+  // 알람이 울리는 중 — "알람 꺼", "그만", "됐어"는 여기서 바로 끈다(서버는 이미 '끝남'으로 알고 있다)
+  if (window.PNAlarm && PNAlarm.ringing && /(알람|타이머|그만|꺼|끄|멈춰|됐어|일어났)/.test(t)) {
+    PNAlarm.stop();
+    speak("알람을 껐어요.");
+    return true;
+  }
+
   // 분명한 말만 여기서 바로 처리한다(빠른 길). 확신이 없으면 false — 서버로 가서
   // AI가 검색·동작·되묻기를 고른다(backend/commands.py). 넓은 규칙은 검색을 가로챈다:
   // "북한산 앨범 열어줘"가 앨범 목록으로, "모든 바다 사진 보여줘"가 전체 사진으로 새던 것.

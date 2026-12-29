@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 같은 태블릿(localhost)·집 안 와이파이의 PhotoNest 서버는 http — 평문 연결을 허용한다 -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

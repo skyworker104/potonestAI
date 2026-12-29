@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">PhotoNest 액자</string>
+    <string name="starting">PhotoNest 서버를 켜는 중이에요…</string>
+    <string name="starting_hint">Termux에서 서버를 시작하고 있어요. 1~2분 걸릴 수 있어요.</string>
+    <string name="no_termux">서버에 연결할 수 없어요. Termux에서 서버를 켜 주세요:\ncd ~/photonestai/potonestai &amp;&amp; bash scripts/restart.sh</string>
+    <string name="settings">설정</string>
+    <string name="settings_server">서버 주소</string>
+    <string name="settings_launcher">런처(홈 화면)로 쓰기 — 앱이 꺼져도 안드로이드가 다시 띄워요</string>
+    <string name="settings_start_server">서버 켜기(Termux)</string>
+    <string name="settings_reload">새로고침</string>
+    <string name="settings_save">저장</string>
+    <string name="settings_close">닫기</string>
+    <string name="launcher_pick">홈 화면 앱으로 \"PhotoNest 액자\"를 골라 주세요</string>
+    <string name="termux_perm">Termux 연결 권한이 없어요. 설정에서 허용하고, Termux의 ~/.termux/termux.properties에 allow-external-apps=true를 넣어 주세요.</string>
+    <string name="server_start_sent">Termux에 서버 시작을 요청했어요.</string>
+</resources>

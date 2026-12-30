@@ -81,6 +81,7 @@ class MainActivity : Activity() {
         hideSystemBars()
         askPermissions()
         load()
+        report("app_start")   // 앱 프로세스가 새로 떴는지(안드로이드가 앱째 죽였는지) 가른다
         main.postDelayed(watch, WATCH_MS)
     }
 
@@ -116,6 +117,7 @@ class MainActivity : Activity() {
             // 화면 엔진이 죽거나 메모리 때문에 정리되면 새로 만들어 다시 띄운다(앱은 그대로)
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 Log.w(TAG, "render process gone, crashed=${detail.didCrash()}")
+                report("render_gone", "\"crashed\": ${detail.didCrash()}")
                 main.post { createWeb(); root.bringChildToFront(overlay); load() }
                 return true
             }
@@ -191,7 +193,7 @@ class MainActivity : Activity() {
                 main.post {
                     if (up) {
                         failures = 0
-                        if (!loadedOk) load()
+                        if (!loadedOk) load() else heartbeat()
                     } else {
                         failures++
                         if (failures >= 2) { showStarting(); maybeStartServer(force = false) }
@@ -199,6 +201,39 @@ class MainActivity : Activity() {
                     main.postDelayed(this, WATCH_MS)
                 }
             }
+        }
+    }
+
+    /**
+     * 화면이 살아 있는지 — 페이지에 짧은 계산을 시키고 HANG_MS 안에 답이 없으면 멈춘 것으로 보고 새로 띄운다.
+     * 2026-12-30: 페이지가 열린 지 약 745분째 신호 없이 멈췄는데, '죽음'(onRenderProcessGone)이 아니라 '멈춤'이라
+     * 앱이 알아채지 못해 35분 동안 그대로였다. 원인을 가리려고 멈춤·죽음·앱 시작을 서버 기록에 남긴다.
+     */
+    private fun heartbeat() {
+        val w = web ?: return
+        val sent = System.currentTimeMillis()
+        var answered = false
+        w.evaluateJavascript("(function(){return 1})()") { answered = true }
+        main.postDelayed({
+            if (!answered && web === w && loadedOk) {
+                Log.w(TAG, "page not responding — recreate WebView")
+                report("hang", "\"wait_ms\": ${System.currentTimeMillis() - sent}")
+                createWeb(); root.bringChildToFront(overlay); load()
+            }
+        }, HANG_MS)
+    }
+
+    /** 서버 대시보드 기록(/api/dashboard/sensor)에 한 줄 — 앱 쪽에서 본 화면 상태. */
+    private fun report(event: String, extra: String = "") {
+        val body = "{\"event\": \"$event\"" + (if (extra.isNotEmpty()) ", $extra" else "") + "}"
+        thread {
+            try {
+                val c = URL("$serverUrl/api/dashboard/sensor").openConnection() as HttpURLConnection
+                c.requestMethod = "POST"; c.doOutput = true; c.connectTimeout = 5000; c.readTimeout = 5000
+                c.setRequestProperty("Content-Type", "application/json")
+                c.outputStream.use { it.write(body.toByteArray()) }
+                c.responseCode; c.disconnect()
+            } catch (_: Exception) {}
         }
     }
 
@@ -343,6 +378,7 @@ class MainActivity : Activity() {
         private const val WATCH_MS = 30_000L
         private const val START_GAP_MS = 3 * 60_000L
         private const val RETURN_MS = 7_000L   // Termux를 연 뒤 액자로 돌아오기까지
+        private const val HANG_MS = 10_000L    // 페이지가 이 안에 답하지 않으면 멈춘 것으로 본다
         private const val REQ_START = 1
         private const val REQ_MEDIA = 2
         private const val TERMUX_PERMISSION = "com.termux.permission.RUN_COMMAND"

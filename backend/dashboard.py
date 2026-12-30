@@ -531,7 +531,8 @@ def sensor_log(body: dict):
             "battery", "charging", "visible", "lock_releases",
             # 페이지 수명(2026-12-16) — 메모리·켜진 시간·다시 불린 횟수·깨운 횟수
             "heap_mb", "page_min", "page_loads", "wakes",
-            "photos_shown")   # 2026-12-27 — 크롬이 꺼지는 게 보여 준 사진 수에 따른 것인지
+            "photos_shown",   # 2026-12-27 — 크롬이 꺼지는 게 보여 준 사진 수에 따른 것인지
+            "wait_ms", "crashed")   # 2026-12-30 — 액자 앱이 본 화면 멈춤(hang)·죽음(render_gone)
     row = {"saved_at": time.strftime("%Y-%m-%d %H:%M:%S")}
     row.update({k: body[k] for k in keep if k in body and isinstance(body[k], (int, float, bool, type(None)))})
     if isinstance(body.get("wakelock"), str):

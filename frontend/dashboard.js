@@ -323,4 +323,26 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden && dashOpen) dashAcquireLock(); // 탭을 다녀오면 Wake Lock이 풀린다
 });
 
+// 오래 연 페이지 새로 열기(2027-01-01, 이슈 #2) — 크롬·액자 앱 모두 페이지 나이 약 745.6분에 앱째 꺼졌다
+// (멈춤·화면 엔진 죽음 기록 없음). 2^31 ÷ 48,000Hz = 745.65분 — 한 번 만들고 닫지 않는 48kHz 오디오
+// (웨이크워드·띵·알람)의 프레임 수가 32비트를 넘는 순간으로 본다. 새로고침하면 오디오가 모두 새로 만들어진다.
+// 6시간이 지나면 조용할 때(대시보드, 10분간 손대지 않음) 새로고침. 사람이 계속 있어 조용할 때가 없으면 11시간째엔
+// 대화·알람만 피해서 한다. 새로고침 뒤 대시보드를 바로 다시 연다.
+const DASH_FRESHEN_MS = 6 * 60 * 60 * 1000;
+const DASH_FRESHEN_FORCE_MS = 11 * 60 * 60 * 1000;
+setInterval(() => {
+  const age = performance.now();
+  if (age < DASH_FRESHEN_MS || document.hidden) return;
+  if (age < DASH_FRESHEN_FORCE_MS && (!dashOpen || Date.now() - dashLastActivity < 10 * 60 * 1000)) return;
+  if (!dashCanAutoOpen() || (window.PNAlarm && PNAlarm.ringing) || (window.PNLive && PNLive.active)) return;
+  try { if (dashOpen) sessionStorage.setItem("pn-reopen-dash", "1"); } catch (_) {}
+  if (typeof presBeacon === "function") presBeacon("refresh");
+  location.reload();
+}, 60 * 1000);
+document.addEventListener("DOMContentLoaded", () => {
+  let reopen = false;
+  try { reopen = sessionStorage.getItem("pn-reopen-dash") === "1"; sessionStorage.removeItem("pn-reopen-dash"); } catch (_) {}
+  if (reopen) setTimeout(openDashboard, 1500);
+});
+
 $("#dashboard-btn").onclick = () => openDashboard();

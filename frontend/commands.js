@@ -10,7 +10,7 @@ const VIEW_LABELS = {
   people: "인물별로 모아 보여드릴게요. 이름을 붙이면 음성으로도 찾을 수 있어요.",
   albums: "앨범 목록이에요.", favorites: "즐겨찾기를 보여드릴게요.",
   duplicates: "중복 사진을 확인해 볼게요.", trash: "휴지통이에요.",
-  phone: "폰 연결 화면이에요. QR 코드를 폰으로 찍으면 업로드 페이지가 열려요.",
+  phone: "폰 연결 화면이에요. 전용 앱, 다른 백업 앱, 구글 포토, PC 사진 올리기를 탭으로 골라 보세요.",
   storage: "저장소 화면이에요.",
 };
 
@@ -23,6 +23,12 @@ function needLightbox() {
 
 function runCommand(name, p = {}) {
   switch (name) {
+    case "phone_qr":   // 폰 앱 연결 QR·핀 — 화면 가득(views.js PNPair)
+      if (!$("#slideshow").hidden) stopSlideshow();
+      PNPair.show().then((ok) => speak(ok
+        ? "폰 앱 연결 QR이에요. 앱의 설정에서 QR 스캔으로 찍거나, 핀 번호로 연결에 화면의 번호를 넣으세요."
+        : "연결 QR을 만들지 못했어요. 잠시 후 다시 해 주세요."));
+      return true;
     case "open_view": {
       if (!VIEW_LABELS[p.view]) return false;
       if (!$("#slideshow").hidden) stopSlideshow();

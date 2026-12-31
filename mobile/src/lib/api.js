@@ -15,6 +15,26 @@ export async function checkServer(serverUrl, timeoutMs = 8000) {
 }
 
 /**
+ * 핀 번호 확인 — 서버 화면에 지금 떠 있는 6자리가 맞는지(backend/upload.py /api/pair/check).
+ * 틀리거나 시간이 지나면 status 403인 오류, 서버에 닿지 않으면 status 없는 오류.
+ */
+export async function checkPin(serverUrl, pin, timeoutMs = 6000) {
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const r = await fetch(`${serverUrl}/api/pair/check?pin=${encodeURIComponent(pin)}`, { signal: ctl.signal });
+    if (!r.ok) {
+      const e = new Error("핀 번호 확인 실패");
+      e.status = r.status;
+      throw e;
+    }
+    return r.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * 사진/동영상 1개를 원본 그대로 업로드.
  * asset.localUri는 시스템 권한으로 접근한 원본이라 EXIF·GPS가 보존된다.
  * 반환 status: 'saved' | 'duplicate' | 'unsupported' | 'error'

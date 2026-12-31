@@ -1,7 +1,7 @@
 /** 서버 주소 해석 — QR 내용, 입력·받아쓰기한 말에서 "http://IP:포트"를 뽑는다.
  *
- * 서버 화면의 ‘폰 연결’ 탭에는 QR이 둘 있다. 전용 앱 QR은 http://IP:포트/download/app,
- * 1번 QR은 http://IP:포트/upload — 어느 쪽을 찍어도 경로를 떼면 서버 주소가 된다.
+ * 서버 화면의 QR — 전용 앱 받기 QR은 http://IP:포트/download/app, 연결 QR(2027-01-01~)은
+ * http://IP:포트/connect?pin=…, 예전 1번 업로드 QR은 http://IP:포트/upload — 어느 것이든 경로를 떼면 서버 주소.
  * 네이티브 모듈을 부르지 않아 node로 바로 테스트한다.
  */
 
@@ -66,9 +66,38 @@ function extractServerUrl(text, opts = {}) {
   return null;
 }
 
+/**
+ * 핀 번호(6자리) — 서버 화면 연결 QR 아래 숫자("핸드폰 연결용 QR 띄워줘", backend/upload.py /api/pair).
+ *   "핀 번호 196 123", "핀 196123" → "196123"
+ *   bare 문맥(주소를 물어본 직후·핀 입력칸)에선 숫자 6개만 말해도 된다.
+ */
+function extractPin(text, opts = {}) {
+  const t = String(text || "");
+  const digits = t.replace(/\D/g, "");
+  if (digits.length !== 6) return null;
+  if (/핀|pin/i.test(t)) return digits;
+  if (opts.bare && !t.replace(/[\d\s-]|이야|야|요|입니다|이에요|예요|번/g, "").trim()) return digits;
+  return null;
+}
+
+/**
+ * 핀 → 서버 주소. 핀의 앞 3자리가 서버 IP 끝자리 — 폰 IP의 앞 세 자리에 붙인다(같은 와이파이).
+ *   ("196123", "192.168.45.31") → "http://192.168.45.196:8765"
+ * 뒤 3자리는 서버가 /api/pair/check로 확인한다(지금 화면에 뜬 그 서버가 맞는지).
+ */
+function pinToServerUrl(pin, phoneIp, port = DEFAULT_PORT) {
+  if (!/^\d{6}$/.test(String(pin || ""))) return null;
+  const last = Number(String(pin).slice(0, 3));
+  const parts = String(phoneIp || "").split(".");
+  if (parts.length !== 4 || !validOctets(parts) || last < 1 || last > 254) return null;
+  return `http://${parts.slice(0, 3).join(".")}.${last}:${port}`;
+}
+
 /** "http://192.168.45.232:8765" → "192.168.45.232:8765" (화면 표시용). */
 function displayAddress(serverUrl) {
   return String(serverUrl || "").replace(/^https?:\/\//, "");
 }
 
-module.exports = { toServerBase, parseServerQr, extractServerUrl, displayAddress, DEFAULT_PORT };
+module.exports = {
+  toServerBase, parseServerQr, extractServerUrl, extractPin, pinToServerUrl, displayAddress, DEFAULT_PORT,
+};

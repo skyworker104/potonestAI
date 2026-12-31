@@ -1,5 +1,5 @@
 /* 서버 주소 해석 검증 — node src/lib/serverAddress.test.js */
-const { parseServerQr, extractServerUrl, toServerBase } = require("./serverAddress");
+const { parseServerQr, extractServerUrl, toServerBase, extractPin, pinToServerUrl } = require("./serverAddress");
 
 const cur = "http://192.168.45.232:8765";
 const cases = [
@@ -20,6 +20,20 @@ const cases = [
   ["끝자리 + 번", extractServerUrl("233번으로", { current: cur, lastOnly: true }), "http://192.168.45.233:8765"],
   ["끝자리만 (문맥 없음)", extractServerUrl("233", { current: cur }), null],
   ["숫자 섞인 명령", extractServerUrl("최근 30장만", { current: cur, lastOnly: true }), null],
+  // 연결 QR(2027-01-01) — 경로·핀을 떼면 서버 주소(예전 앱도 그대로 연결)
+  ["연결 QR", parseServerQr("http://192.168.45.196:8765/connect?pin=196123"), "http://192.168.45.196:8765"],
+  // 핀 번호
+  ["핀 + 띄어 씀", extractPin("핀 번호 196 123"), "196123"],
+  ["핀 붙여 씀", extractPin("핀196123으로 연결"), "196123"],
+  ["숫자만 (문맥 없음)", extractPin("196123"), null],
+  ["숫자만 (입력칸)", extractPin("196 123", { bare: true }), "196123"],
+  ["숫자만 + 이야", extractPin("196123이야", { bare: true }), "196123"],
+  ["자릿수 틀림", extractPin("핀 19612"), null],
+  ["IP는 핀 아님", extractPin("192.168.45.196", { bare: true }), null],
+  ["핀 → 서버", pinToServerUrl("196123", "192.168.45.31"), "http://192.168.45.196:8765"],
+  ["핀 끝자리 007", pinToServerUrl("007555", "10.0.0.12"), "http://10.0.0.7:8765"],
+  ["핀 끝자리 범위 밖", pinToServerUrl("300123", "192.168.45.31"), null],
+  ["폰 IP 모름", pinToServerUrl("196123", null), null],
 ];
 
 let pass = 0;

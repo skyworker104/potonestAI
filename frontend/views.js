@@ -514,38 +514,104 @@ views.search = ({ items, query }) => {
 };
 
 /* ---------------- 폰 연결 ---------------- */
+// 탭 순서(2027-01-01 사용자 요청): 전용 앱 → 다른 백업 앱 → 구글 포토 → PC 사진. ‘폰에서 바로 올리기’(브라우저
+// 업로드 QR)는 위치가 지워져 뺐다 — /upload 페이지 자체는 남아 있다.
+const PHONE_TABS = [["app", "⭐ 전용 앱"], ["sync", "🔄 다른 백업 앱"], ["takeout", "☁️ 구글 포토"], ["pc", "💻 PC 사진 올리기"]];
+let phoneTab = "app";
+
+// PC 폴더·파일 업로드 버튼 묶음 — 저장소 화면과 폰 연결 ‘PC 사진’ 탭이 같이 쓴다(wirePcUpload가 연결)
+function pcUploadHtml() {
+  return `
+      <div class="btn-row">
+        <button class="pn-btn primary" id="pc-pick-folder">📁 폴더 선택해서 올리기</button>
+        <button class="pn-btn" id="pc-pick-files">🖼️ 파일 골라서 올리기</button>
+      </div>
+      <input type="file" id="pc-folder-input" webkitdirectory multiple hidden>
+      <input type="file" id="pc-file-input" multiple accept="image/*,video/*" hidden>
+      <div id="pc-summary" class="small"></div>
+      <div class="pn-progress" id="pc-progress" hidden><div class="pn-progress-bar" id="pc-progress-bar"></div></div>
+      <p class="small">저장 위치: <code>photos/MobileBackup/PC/…</code> (선택한 폴더 구조 유지)</p>`;
+}
+
+/* 폰 앱 연결 QR — 화면 가득(이슈 #5, 2027-01-01). “핸드폰 연결용 QR 띄워줘”·폰 연결 탭 버튼에서 연다.
+   QR = http://IP:포트/connect?pin=… — 경로를 떼면 서버 주소라 예전 앱(1.3)으로 찍어도 연결된다. 아래에 6자리 핀
+   (앞 3자리 = 서버 IP 끝자리, backend/upload.py). 떠 있는 동안 1분마다 다시 불러 핀 시간을 늘리고, 화면을 누르거나
+   “닫아”라고 하면 닫힌다. 5분 뒤엔 저절로 닫힌다. */
+const PNPair = (() => {
+  let el = null, refresh = null, autoClose = null;
+  function close() {
+    clearInterval(refresh); clearTimeout(autoClose);
+    el?.remove();
+    el = null;
+  }
+  function render(info) {
+    const size = Math.round(Math.min(innerWidth, innerHeight) * 0.5);
+    el.innerHTML = `<div class="pair-box">
+      <h2>📱 폰 앱 연결</h2>
+      <div class="pair-qr"></div>
+      <div class="pair-pin" aria-label="핀 번호">${info.pin.slice(0, 3)} ${info.pin.slice(3)}</div>
+      <p>PhotoNest 업로더 앱 <b>설정 → 📷 QR 스캔</b>으로 찍거나, <b>🔢 핀 번호로 연결</b>에 위 번호를 넣으세요.</p>
+      <p class="small">서버 ${info.server_url.replace(/^https?:\/\//, "")} · 폰과 같은 와이파이여야 해요 · 화면을 누르면 닫혀요</p>
+    </div>`;
+    el.dataset.pin = info.pin;
+    new QRCode(el.querySelector(".pair-qr"), {
+      text: info.connect_url, width: size, height: size, colorDark: "#0f1117", colorLight: "#ffffff",
+    });
+  }
+  async function show() {
+    let info;
+    try { info = await api.get("/api/pair/code"); } catch (_) { return false; }
+    close();
+    el = document.createElement("div");
+    el.className = "pair-overlay";
+    el.addEventListener("click", close);
+    document.body.appendChild(el);
+    render(info);
+    refresh = setInterval(async () => {
+      try {
+        const next = await api.get("/api/pair/code");
+        if (el && next.pin !== el.dataset.pin) render(next);   // 서버 IP가 바뀌었다
+      } catch (_) {}
+    }, 60 * 1000);
+    autoClose = setTimeout(close, 5 * 60 * 1000);
+    return true;
+  }
+  return { show, close, get open() { return !!el; } };
+})();
+window.PNPair = PNPair;
+
 views.phone = async () => {
   const info = await api.get("/api/server-info");
   const appInfo = await api.get("/api/app-info").catch(() => ({ apk_available: false }));
   const c = $("#content");
   c.innerHTML = `
+  <div class="phone-tabs" role="tablist">
+    ${PHONE_TABS.map(([k, label]) =>
+      `<button class="phone-tab" role="tab" data-tab="${k}">${label}</button>`).join("")}
+  </div>
   <div class="phone-wrap">
-    <section class="phone-card highlight">
+    <section class="phone-card highlight" data-panel="app">
       <h3>⭐ 전용 앱 (GPS 보존 · 와이파이 자동백업)</h3>
       <p>브라우저 업로드는 위치정보가 제거되지만, <strong>전용 앱은 원본 GPS를 그대로 보존</strong>하고
       <strong>지정한 와이파이에 들어오면 새 사진을 자동 백업</strong>합니다. ChatGPT처럼 대화하며 설정해요.</p>
       <div id="app-qr-box"></div>
       <div id="app-dl-status" class="small"></div>
       <p class="small">📱 <strong>안드로이드</strong>: 위 QR로 앱(APK)을 받아 설치(‘알 수 없는 출처’ 허용) 후 실행 →
-      이 화면의 1번 QR을 앱으로 찍어 서버 연결.<br>
+      아래 <strong>연결 QR</strong>을 앱의 <strong>설정 → 📷 QR 스캔</strong>으로 찍거나
+      <strong>🔢 핀 번호로 연결</strong>에 번호를 넣어 서버 연결.<br>
       🍏 <strong>아이폰</strong>: Apple 정책상 QR 직접 설치가 안 돼 App Store/TestFlight 배포가 필요합니다
       (빌드·배포 방법은 <code>mobile/README.md</code> 참고).</p>
       <div id="app-dev-box"></div>
+      <h3>🔗 앱 연결 · 서버 IP가 바뀌었을 때</h3>
+      <p>공유기를 다시 켜 서버 IP가 바뀌면 앱의 서버 주소만 다시 맞추면 돼요. 아래 버튼으로
+      <strong>연결 QR과 6자리 핀 번호</strong>를 화면 가득 띄우고, 앱의 <strong>설정 → 📷 QR 스캔</strong>으로
+      찍거나 <strong>🔢 핀 번호로 연결</strong>에 번호를 넣으세요. 말로 “핸드폰 연결용 QR 띄워줘”라고 해도 돼요.</p>
+      <div class="btn-row"><button class="pn-btn primary" id="pair-show">📱 연결 QR·핀 번호 띄우기</button></div>
+      <p class="small">서버 주소: <code>${info.ip}:${info.port}</code> — 폰과 같은 와이파이여야 해요.
+      핀 번호는 띄운 뒤 10분 동안 쓸 수 있어요.</p>
     </section>
-    <section class="phone-card">
-      <h3>📤 1. 폰에서 바로 올리기 (수동)</h3>
-      <p>폰 카메라로 QR을 찍거나 주소를 입력하세요. 같은 와이파이에 있어야 합니다.</p>
-      <div id="qr-box"></div>
-      <code class="phone-url">${info.upload_url}</code>
-      <p class="small">사진·동영상이 원본 그대로 전송되고, 이미 서버에 있는 사진은 자동으로 건너뜁니다.
-      홈 화면에 추가하면 앱처럼 쓸 수 있어요.</p>
-      <p class="small">⚠️ <strong>위치정보(GPS)는 브라우저 업로드로 보존이 어렵습니다.</strong>
-      안드로이드(특히 삼성 등)는 사진을 넘길 때 위치를 가립니다 — "둘러보기/내 파일"로 골라도
-      제거될 수 있어요(촬영시각·화질은 보존됨). 위치까지 확실히 보존하려면 아래 <strong>2번 WebDAV
-      자동 백업</strong>을 쓰고, 이미 올린 사진은 사진을 열어 <strong>지도를 클릭해 위치를 직접 지정</strong>할 수 있어요.</p>
-    </section>
-    <section class="phone-card">
-      <h3>🔄 2. 와이파이 들어오면 자동 백업 (권장 · GPS 보존)</h3>
+    <section class="phone-card" data-panel="sync">
+      <h3>🔄 와이파이 들어오면 자동 백업 — 다른 백업 앱 (GPS 보존)</h3>
       <p>브라우저는 백그라운드 업로드가 불가능하고 위치도 제거되므로, 시스템 위치 권한으로
       <strong>원본 GPS를 보존</strong>하는 검증된 자동백업 앱을 서버에 연결합니다.</p>
       <ol>
@@ -558,8 +624,8 @@ views.phone = async () => {
       <p class="small">업로드된 사진은 <code>photos/MobileBackup/</code>에 저장되고 자동으로 색인됩니다.
       서버에 이미 있는 사진(중복)은 저장하지 않습니다.</p>
     </section>
-    <section class="phone-card">
-      <h3>☁️ 3. 구글 포토 백업 (Takeout)</h3>
+    <section class="phone-card" data-panel="takeout">
+      <h3>☁️ 구글 포토 백업 (Takeout)</h3>
       <p>구글은 계정 직접 로그인이나 API로 전체 라이브러리를 내려받는 것을 막아두었고,
       <strong>위치정보(GPS)를 보존하는 유일한 방법이 Google Takeout</strong>입니다.</p>
       <ol>
@@ -585,11 +651,47 @@ views.phone = async () => {
       <div id="takeout-done"></div>
       <div id="takeout-history"></div>
     </section>
+    <section class="phone-card" data-panel="pc">
+      <h3>💻 PC에 있는 사진 올리기 (위치정보 보존)</h3>
+      <p>PC 브라우저로 올리면 <strong>사진 파일을 원본 그대로</strong> 보내서 촬영 위치(GPS)·촬영 시각·화질이
+      그대로 남아요. (위치가 사라지는 건 폰 브라우저에서 사진을 고를 때 안드로이드가 가리는 경우예요.)
+      단, <strong>PC에 있는 파일 안에 위치가 들어 있어야</strong> 해요 — 아래 방법으로 원본째 PC로 옮기세요.</p>
+      ${pcUploadHtml()}
+      <h4>🪟 윈도우</h4>
+      <ol>
+        <li><strong>폰 사진 옮기기</strong>: USB로 연결 → 폰 알림에서 <strong>파일 전송</strong> 선택 →
+            탐색기에서 <code>DCIM\\Camera</code> 폴더를 PC로 복사(원본 그대로).
+            아이폰은 윈도우 <strong>사진 앱의 ‘가져오기’</strong>도 원본을 유지해요.</li>
+        <li><strong>위치 확인</strong>: 사진 파일 오른쪽 클릭 → <strong>속성 → 자세히</strong> → ‘GPS’에
+            위도·경도가 보이면 OK.</li>
+        <li>크롬·엣지에서 이 화면(<code>http://${info.ip}:${info.port}</code>)을 열고 위
+            <strong>📁 폴더 선택해서 올리기</strong>.</li>
+        <li>⚠️ 속성 창의 <strong>‘속성 및 개인 정보 제거’</strong>를 누르면 위치가 지워져요.
+            카카오톡·메신저로 받은 사진은 이미 위치가 빠져 있어요.</li>
+      </ol>
+      <h4>🍎 맥</h4>
+      <ol>
+        <li><strong>‘사진’ 앱에 있는 사진</strong>: 골라서 <strong>파일 → 내보내기 → 수정되지 않은 원본 내보내기</strong>
+            (원본·GPS 그대로). 일반 ‘사진 내보내기’를 쓸 땐 <strong>‘위치 정보’ 포함</strong>을 꼭 켜세요.</li>
+        <li>아이폰·폰을 케이블로 연결했다면 <strong>이미지 캡처</strong> 앱으로 폴더에 가져와도 원본 그대로예요.</li>
+        <li><strong>위치 확인</strong>: ‘미리보기’로 열고 <strong>도구 → 속성 보기(⌘I) → GPS</strong> 탭.</li>
+        <li>사파리·크롬에서 이 화면(<code>http://${info.ip}:${info.port}</code>)을 열고 위
+            <strong>📁 폴더 선택해서 올리기</strong>.</li>
+      </ol>
+      <p class="small">PC와 서버가 같은 와이파이(공유기)에 있어야 해요. 이미 있는 사진은 건너뛰고,
+      위치가 없는 사진은 사진을 열어 <strong>지도에서 위치를 직접 지정</strong>할 수 있어요.</p>
+    </section>
   </div>`;
-  new QRCode(document.getElementById("qr-box"), {
-    text: info.upload_url, width: 180, height: 180,
-    colorDark: "#0f1117", colorLight: "#ffffff",
-  });
+  // 탭 — 한 번에 하나만 보인다(예전엔 길게 스크롤해야 보였다). 고른 탭은 이 페이지가 살아 있는 동안 기억한다
+  const showTab = (k) => {
+    phoneTab = PHONE_TABS.some(([t]) => t === k) ? k : PHONE_TABS[0][0];
+    c.querySelectorAll(".phone-tab").forEach((b) => b.classList.toggle("active", b.dataset.tab === phoneTab));
+    c.querySelectorAll("[data-panel]").forEach((p) => { p.hidden = p.dataset.panel !== phoneTab; });
+  };
+  c.querySelectorAll(".phone-tab").forEach((b) => { b.onclick = () => showTab(b.dataset.tab); });
+  showTab(phoneTab);
+  document.getElementById("pair-show").onclick = () => PNPair.show();
+  wirePcUpload();
   // 전용 앱 다운로드 QR (APK가 준비된 경우)
   if (appInfo.apk_available && appInfo.apk_url) {
     new QRCode(document.getElementById("app-qr-box"), {
@@ -1011,15 +1113,7 @@ views.storage = async () => {
       <h3>📤 PC 폴더 업로드</h3>
       <p>PC의 사진 폴더를 선택하면 하위 폴더까지 포함해 <strong>원본 그대로(화질·촬영정보·GPS 무손실)</strong>
       서버로 복사되고 자동으로 색인됩니다. 이미 서버에 있는 사진(중복)은 건너뜁니다.</p>
-      <div class="btn-row">
-        <button class="pn-btn primary" id="pc-pick-folder">📁 폴더 선택해서 올리기</button>
-        <button class="pn-btn" id="pc-pick-files">🖼️ 파일 골라서 올리기</button>
-      </div>
-      <input type="file" id="pc-folder-input" webkitdirectory multiple hidden>
-      <input type="file" id="pc-file-input" multiple accept="image/*,video/*" hidden>
-      <div id="pc-summary" class="small"></div>
-      <div class="pn-progress" id="pc-progress" hidden><div class="pn-progress-bar" id="pc-progress-bar"></div></div>
-      <p class="small">저장 위치: <code>photos/MobileBackup/PC/…</code> (선택한 폴더 구조 유지)</p>
+      ${pcUploadHtml()}
     </section>
     <section class="phone-card">
       <h3>🔌 USB 백업</h3>

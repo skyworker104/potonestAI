@@ -191,6 +191,13 @@ function tryUICommand(text) {
     return true;
   }
 
+  // 연결 QR이 떠 있는 중 — "닫아", "됐어", "연결했어"는 닫기
+  if (window.PNPair && PNPair.open && /(닫아|닫기|그만|됐어|끝|연결했|연결됐|취소)/.test(t)) {
+    PNPair.close();
+    speak("연결 화면을 닫았어요.");
+    return true;
+  }
+
   // 분명한 말만 여기서 바로 처리한다(빠른 길). 확신이 없으면 false — 서버로 가서
   // AI가 검색·동작·되묻기를 고른다(backend/commands.py). 넓은 규칙은 검색을 가로챈다:
   // "북한산 앨범 열어줘"가 앨범 목록으로, "모든 바다 사진 보여줘"가 전체 사진으로 새던 것.
@@ -290,7 +297,8 @@ function tryUICommand(text) {
   // --- 인물 --- "사람 많은 사진 보여줘"는 검색이라 '인물/얼굴'로 시작할 때만
   if (/^(인물|얼굴).*(보여|목록|분류|모아)/.test(t)) return runCommand("open_view", { view: "people" });
 
-  // --- 폰 연결 ---
+  // --- 폰 연결 --- "핸드폰 연결용 QR 띄워줘"·"핀 번호 보여줘"는 연결 QR을 화면 가득
+  if (/(큐알|qr|핀번호|연결코드)/i.test(t)) return runCommand("phone_qr");
   if (/(폰|핸드폰|휴대폰|업로드).*(연결|올리|백업|전송)/.test(t)) return runCommand("open_view", { view: "phone" });
 
   // --- 중복 ---
@@ -365,7 +373,9 @@ function handleUtterance(text, from) {
   // 알람·타이머는 대시보드를 그대로 두고 왼쪽 위에 남은 시간만 띄운다(사용자 요청 2026-12-29) —
   // "10분 뒤 알람", "알람 꺼", 그리고 "몇 분 뒤로 맞출까요?"에 대한 대답("10분", "1시간 반")도
   const keepDash = /(대시보드|대기\s*화면|알람|타이머|알려\s*줘|깨워\s*줘|울려\s*줘)/.test(text)
-    || /^\s*(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)\s*(시간|분|초)?(\s*\d*\s*(분|초))?\s*(뒤|후|있다가)?\s*(에|요|이요)?\s*[.!?]?\s*$/.test(text);
+    || /^\s*(\d+|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|반)\s*(시간|분|초)?(\s*\d*\s*(분|초))?\s*(뒤|후|있다가)?\s*(에|요|이요)?\s*[.!?]?\s*$/.test(text)
+    // 폰 연결 QR은 대시보드 위에 띄우고 닫는다 — 닫으면 대시보드가 그대로 남는다(2027-01-01)
+    || /(큐알|qr|핀\s*번호|연결\s*코드)/i.test(text) || !!(window.PNPair && PNPair.open);
   if (isDashboardOpen() && !keepDash) closeDashboard();
   const msg = addMsg(text, "user");
   if (from === "phone") {

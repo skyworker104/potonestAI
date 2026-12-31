@@ -12,7 +12,7 @@
  *   반환에 awaiting이 있으면 앱이 다음 말까지 그 문맥을 기억한다.
  */
 
-const { extractServerUrl, displayAddress } = require("./serverAddress");
+const { extractServerUrl, extractPin, displayAddress } = require("./serverAddress");
 
 const SYNONYMS = {
   // 의도별 트리거 표현 (부분 문자열 매칭)
@@ -66,6 +66,18 @@ function analyze(rawText, ctx = {}) {
 
   const awaitingIp = ctx.awaiting === "server_ip";
 
+  // 0) 핀 번호 — 서버 화면 연결 QR 아래 6자리("핀 번호 196 123"). 주소를 물어본 직후엔 숫자 6개만 말해도 된다
+  const pin = extractPin(rawText, { bare: awaitingIp });
+  if (pin) {
+    slots.pin = pin;
+    return {
+      intent: "connect_pin",
+      slots,
+      reply: `핀 번호 ${pin.slice(0, 3)} ${pin.slice(3)}(으)로 서버를 찾아볼게요. 잠시만요…`,
+      action: { type: "connect_pin", pin },
+    };
+  }
+
   // 1) 서버 주소가 문장에 있으면 우선 연결 (주소를 물어본 직후엔 끝자리만 말해도 된다)
   const server = extractServerUrl(text, { current: ctx.serverUrl, lastOnly: awaitingIp });
   if (server) {
@@ -87,7 +99,7 @@ function analyze(rawText, ctx = {}) {
       return {
         intent: "change_server",
         slots,
-        reply: "카메라를 열게요. 서버 화면의 ‘폰 연결’ 탭에 있는 QR(전용 앱 QR이나 1번 QR)을 비춰주세요.",
+        reply: "카메라를 열게요. 서버 화면의 ‘폰 연결’ 탭에 있는 연결 QR을 비춰주세요. (서버에 “핸드폰 연결용 QR 띄워줘”라고 하면 화면 가득 떠요.)",
         action: { type: "open_qr_scanner" },
       };
     }
@@ -310,7 +322,7 @@ function changeServerPrompt(text, ctx) {
     return {
       intent: "change_server",
       slots: {},
-      reply: `${cur}카메라를 열게요. 서버 화면의 ‘폰 연결’ 탭에 있는 QR(전용 앱 QR이나 1번 QR)을 비춰주세요.`,
+      reply: `${cur}카메라를 열게요. 서버 화면의 ‘폰 연결’ 탭에 있는 연결 QR을 비춰주세요. (서버에 “핸드폰 연결용 QR 띄워줘”라고 하면 화면 가득 떠요.)`,
       action: { type: "open_qr_scanner" },
     };
   }
@@ -320,7 +332,7 @@ function changeServerPrompt(text, ctx) {
     reply:
       `${cur}새 서버 주소를 말씀해 주세요. 예: 192.168.45.232` +
       (ctx.serverUrl ? " — 끝자리만 바뀌었으면 ‘233’처럼 끝자리만 말해도 돼요." : "") +
-      "\n또는 아래 ‘QR 스캔’을 눌러 서버 화면 ‘폰 연결’ 탭의 QR을 찍어도 바뀌어요. 그대로 두려면 ‘취소’라고 해주세요.",
+      "\n또는 ‘QR 스캔’으로 서버 화면의 연결 QR을 찍거나, 화면에 뜬 6자리 핀 번호를 말해 주셔도 돼요. 그대로 두려면 ‘취소’라고 해주세요.",
     action: null,
     awaiting: "server_ip",
   };

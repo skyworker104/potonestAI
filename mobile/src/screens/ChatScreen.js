@@ -9,8 +9,9 @@ import { CameraView, useCameraPermissions } from "expo-camera";
 import { activateKeepAwakeAsync, deactivateKeepAwake } from "expo-keep-awake";
 
 import { analyze } from "../lib/assistant";
-import { parseServerQr, displayAddress } from "../lib/serverAddress";
-import { checkServer } from "../lib/api";
+import * as Network from "expo-network";
+import { parseServerQr, pinToServerUrl, displayAddress } from "../lib/serverAddress";
+import { checkServer, checkPin } from "../lib/api";
 import { runBackup, cancelBackup } from "../lib/backup";
 import { loadConfig, saveConfig } from "../lib/storage";
 import { registerAutoBackup, unregisterAutoBackup } from "../lib/backgroundTask";
@@ -132,6 +133,8 @@ export default function ChatScreen() {
         return doConnect(action.serverUrl);
       case "open_qr_scanner":
         return openScanner();
+      case "connect_pin":
+        return connectByPin(action.pin);
       case "set_auto": {
         const next = await saveConfig({ autoBackup: action.value, wifiOnly: !!action.wifiOnly });
         setCfg(next);
@@ -228,6 +231,28 @@ export default function ChatScreen() {
     }
   }
 
+  /** 핀 번호로 연결 — 서버 화면 연결 QR 아래 6자리. 앞 3자리 = 서버 IP 끝자리라 폰 IP 앞 세 자리에 붙여
+   *  서버를 찾고, 서버가 나머지로 '지금 화면에 뜬 그 서버'인지 확인한다(backend/upload.py /api/pair). */
+  async function connectByPin(pin) {
+    let phoneIp = null;
+    try { phoneIp = await Network.getIpAddressAsync(); } catch {}
+    const url = pinToServerUrl(pin, phoneIp);
+    if (!url) {
+      addAI("폰의 와이파이 주소를 알 수 없어 핀 번호로 서버를 찾지 못했어요. 와이파이에 연결돼 있는지 확인하거나 ‘QR 스캔’으로 찍어 주세요.");
+      return;
+    }
+    try {
+      await checkPin(url, pin);
+    } catch (e) {
+      addAI(e.status === 403
+        ? "핀 번호가 맞지 않거나 시간이 지났어요(10분). 서버 화면에 떠 있는 번호를 다시 확인해 주세요."
+        : `핀 번호로 서버(${displayAddress(url)})를 찾지 못했어요. 폰과 서버가 같은 와이파이인지 확인하거나 ‘QR 스캔’으로 찍어 주세요.`);
+      return;
+    }
+    addAI(`핀 번호가 맞아요: ${displayAddress(url)}`);
+    return doConnect(url);
+  }
+
   /** 설정 화면 등에서 "대화로 변경" — 어시스턴트가 새 주소를 묻는 데서 시작. */
   function startChangeServer() {
     setScreen("chat");
@@ -280,7 +305,7 @@ export default function ChatScreen() {
     scannedRef.current = true;
     setScanning(false);
     setAwaiting(null);
-    // 서버 화면 ‘폰 연결’ 탭의 QR — 전용 앱(…/download/app)이든 1번(…/upload)이든 서버 주소가 들어 있다.
+    // 서버 화면의 QR — 연결 QR(…/connect?pin=), 전용 앱(…/download/app), 예전 1번(…/upload) 모두 서버 주소가 들어 있다.
     const url = parseServerQr(data);
     if (!url) {
       addAI("PhotoNest 서버 QR이 아니에요. 서버 화면의 ‘폰 연결’ 탭에 있는 QR을 찍어 주세요.");
@@ -297,7 +322,7 @@ export default function ChatScreen() {
         <TouchableOpacity style={s.scanCancel} onPress={() => setScanning(false)}>
           <Text style={{ color: "#fff", fontSize: 16 }}>닫기</Text>
         </TouchableOpacity>
-        <Text style={s.scanHint}>서버 화면 ‘폰 연결’ 탭의 QR을 비춰주세요</Text>
+        <Text style={s.scanHint}>서버 화면의 연결 QR을 비춰주세요</Text>
       </View>
     );
   }
@@ -311,6 +336,7 @@ export default function ChatScreen() {
         onOpenServer={() => setScreen("server")}
         onScanServer={() => { setScreen("chat"); openScanner(); }}
         onChangeServerByChat={startChangeServer}
+        onConnectPin={(pin) => { setScreen("chat"); addAI(`핀 번호 ${pin.slice(0, 3)} ${pin.slice(3)}(으)로 서버를 찾아볼게요…`); connectByPin(pin); }}
       />
     );
   }

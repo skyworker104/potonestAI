@@ -9,9 +9,11 @@
 import hashlib
 import json
 import os
+import secrets
 import shutil
 import socket
 import threading
+import time
 import urllib.parse
 from datetime import datetime, timezone
 from pathlib import Path
@@ -130,17 +132,26 @@ def _trigger_index():
 
 # ---------- 서버 정보 (QR 접속용) ----------
 
-@router.get("/api/server-info")
-def server_info():
+def _lan_ip():
+    """같은 와이파이의 폰이 이 서버에 닿는 주소(바깥으로 나가는 길의 내 IP)."""
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
-        ip = s.getsockname()[0]
+        return s.getsockname()[0]
     except Exception:
-        ip = "127.0.0.1"
+        return "127.0.0.1"
     finally:
         s.close()
-    port = int(os.environ.get("PORT", 8765))
+
+
+def _port():
+    return int(os.environ.get("PORT", 8765))
+
+
+@router.get("/api/server-info")
+def server_info():
+    ip = _lan_ip()
+    port = _port()
     from . import embedder
     return {
         "ip": ip,
@@ -153,6 +164,61 @@ def server_info():
         "embed_model_tag": embedder.model_id(),
         "hf_model": "Xenova/clip-vit-base-patch32",
     }
+
+
+# ---------- 폰 앱 연결: QR·핀 번호 (이슈 #5, 2027-01-01) ----------
+# 공유기를 다시 켜 서버 IP가 바뀌면 폰 앱의 서버 주소만 다시 맞추면 된다. 서버 화면이 연결용 QR
+# (http://IP:포트/connect?pin=…)과 6자리 핀을 띄운다. QR은 경로를 떼면 서버 주소라 예전 앱(1.3)으로
+# 찍어도 연결된다. 핀 = 서버 IP 끝자리 3자리 + 무작위 3자리 — 폰은 자기 IP 앞 세 자리에 끝자리를 붙여
+# 서버를 찾고, 무작위 3자리로 지금 화면에 뜬 그 서버가 맞는지 확인한다. 서버에 로그인이 없어 비밀번호가
+# 아니라 '찾기'용이다. 화면에 떠 있는 동안 /api/pair/code를 다시 부르면 시간이 늘어난다.
+PAIR_TTL = 600  # 초
+_pair = {"pin": None, "until": 0.0}
+
+
+def _pair_info(ip, port, pin):
+    return {
+        "pin": pin,
+        "server_url": f"http://{ip}:{port}",
+        "connect_url": f"http://{ip}:{port}/connect?pin={pin}",
+        "expires_in": PAIR_TTL,
+    }
+
+
+@router.get("/api/pair/code")
+def pair_code():
+    ip, port = _lan_ip(), _port()
+    now = time.time()
+    last = ip.rsplit(".", 1)[-1]
+    if not _pair["pin"] or now > _pair["until"] or not _pair["pin"].startswith(f"{int(last):03d}"):
+        _pair["pin"] = f"{int(last):03d}{secrets.randbelow(1000):03d}"
+    _pair["until"] = now + PAIR_TTL
+    return _pair_info(ip, port, _pair["pin"])
+
+
+@router.get("/api/pair/check")
+def pair_check(pin: str = ""):
+    pin = "".join(ch for ch in pin if ch.isdigit())
+    if not (_pair["pin"] and time.time() <= _pair["until"] and secrets.compare_digest(pin, _pair["pin"])):
+        raise HTTPException(403, "핀 번호가 맞지 않거나 시간이 지났어요. 서버 화면의 번호를 다시 확인해 주세요.")
+    return {"ok": True, "server_url": f"http://{_lan_ip()}:{_port()}"}
+
+
+_CONNECT_PAGE = """<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>PhotoNest 앱 연결</title>
+<style>body{font-family:system-ui,sans-serif;background:#0f1117;color:#e8eaf0;margin:0;padding:28px 18px;
+line-height:1.7}h1{font-size:20px}a{color:#7cc4ff}.box{background:#171a24;border:1px solid #262b3a;
+border-radius:14px;padding:18px;max-width:520px}</style></head><body><div class="box">
+<h1>📱 PhotoNest 업로더 앱 연결용 QR이에요</h1>
+<p>이 QR은 <strong>PhotoNest 업로더 앱</strong>으로 찍어야 해요 —
+앱의 <strong>설정 → 📷 QR 스캔</strong>(또는 🔢 핀 번호로 연결)을 써 주세요.</p>
+<p>앱이 없다면 <a href="/download/app">여기서 앱(APK)을 받아</a> 설치하세요(안드로이드).</p>
+</div></body></html>"""
+
+
+@router.get("/connect")
+def connect_page():
+    return Response(_CONNECT_PAGE, media_type="text/html; charset=utf-8")
 
 
 # ---------- 모바일 업로드 ----------

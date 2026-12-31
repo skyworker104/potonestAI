@@ -57,6 +57,10 @@ const cases = [
   ["233", "change_server", { ...CUR, awaiting: "server_ip" }],     // 끝자리만
   ["192 점 168 점 0 점 9", "change_server", { ...CUR, awaiting: "server_ip" }],
   ["999.1.1.1", "change_server", { ...CUR, awaiting: "server_ip" }], // 잘못된 주소 → 다시 묻기
+  // 핀 번호(서버 화면 연결 QR 아래 6자리, 2027-01-01)
+  ["핀 번호 196 123", "connect_pin", CUR],
+  ["196123", "connect_pin", { ...CUR, awaiting: "server_ip" }],     // 주소를 물어본 직후엔 숫자만
+  ["196123", "unknown", CUR],                                        // 문맥 없는 숫자는 핀으로 보지 않는다
   ["QR로 할게", "change_server", { ...CUR, awaiting: "server_ip" }],
   ["취소", "change_server_cancel", { ...CUR, awaiting: "server_ip" }],
   ["백업 시작", "backup_now", { ...CUR, awaiting: "server_ip" }],  // 딴 얘기면 평소대로

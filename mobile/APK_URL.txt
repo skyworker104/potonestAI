@@ -1,1 +1,1 @@
-https://github.com/skyworker104/potonestAI/releases/download/uploader-v1.4.1/photonest-uploader.apk
+https://github.com/skyworker104/potonestAI/releases/download/uploader-v1.5.0/photonest-uploader.apk

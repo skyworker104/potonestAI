@@ -9,6 +9,7 @@ import * as TaskManager from "expo-task-manager";
 import * as Network from "expo-network";
 import { loadConfig } from "./storage";
 import { runBackup } from "./backup";
+import { checkServer } from "./api";
 
 export const TASK = "photonest-auto-backup";
 
@@ -23,6 +24,12 @@ TaskManager.defineTask(TASK, async () => {
       const state = await Network.getNetworkStateAsync();
       const onWifi = state.type === Network.NetworkStateType.WIFI && state.isConnected;
       if (!onWifi) return BackgroundFetch.BackgroundFetchResult.NoData;
+    }
+    // 서버에 닿을 때만(2027-01-01) — 다른 와이파이(회사·카페)거나 서버 IP가 바뀌었으면 올리기를 시도하지 않는다
+    try {
+      await checkServer(cfg.serverUrl, 6000);
+    } catch {
+      return BackgroundFetch.BackgroundFetchResult.NoData;
     }
     // 마지막 백업 이후 생성된 새 사진만
     const stat = await runBackup({ onlyAfter: cfg.lastBackupTime || 0 }, () => {});

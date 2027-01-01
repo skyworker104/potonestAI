@@ -2,7 +2,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView,
-  StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator,
+  StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator, AppState,
 } from "react-native";
 import * as MediaLibrary from "expo-media-library";
 import { CameraView, useCameraPermissions } from "expo-camera";
@@ -12,6 +12,8 @@ import { analyze } from "../lib/assistant";
 import * as Network from "expo-network";
 import { parseServerQr, pinToServerUrl, displayAddress } from "../lib/serverAddress";
 import { checkServer, checkPin } from "../lib/api";
+import { diagnose } from "../lib/serverCheck";
+import { readNetwork } from "../lib/network";
 import { runBackup, cancelBackup } from "../lib/backup";
 import { loadConfig, saveConfig } from "../lib/storage";
 import { registerAutoBackup, unregisterAutoBackup } from "../lib/backgroundTask";
@@ -102,10 +104,38 @@ export default function ChatScreen() {
       addAI(
         c.serverUrl
           ? `다시 오셨네요! ‘${c.device}’ 백업을 도와드릴게요. “백업 시작”이라고 해보세요.`
-          : "안녕하세요! 사진을 회원님의 PhotoNest 서버로 백업하는 PhotoNest 업로더예요.\n원본 화질과 촬영 위치(GPS)를 그대로 보존해 올려드려요.\n\n먼저 PC 화면의 ‘폰 연결’ 탭에서 QR을 보여주세요. 아래 ‘QR 스캔’을 누르거나 서버 주소를 입력해 주셔도 돼요."
+          : "안녕하세요! 사진을 회원님의 PhotoNest 서버로 백업하는 PhotoNest 업로더예요.\n원본 화질과 촬영 위치(GPS)를 그대로 보존해 올려드려요.\n\n먼저 서버 화면의 ‘폰 연결’ 탭에서 연결 QR을 띄워 주세요(서버에 “핸드폰 연결용 QR 띄워줘”). 아래 ‘QR 스캔’을 누르거나 설정의 핀 번호, 서버 주소 입력으로도 연결돼요."
       );
+      if (c.serverUrl) checkConnection(c.serverUrl, true);
     })();
   }, []);
+
+  // 앱을 다시 열 때(백그라운드 → 앞으로)도 서버에 닿는지 다시 본다 — 안드로이드의 '다시 실행'은 대개 이어 열기다
+  useEffect(() => {
+    let last = AppState.currentState;
+    const sub = AppState.addEventListener("change", async (next) => {
+      if (last.match(/inactive|background/) && next === "active") {
+        const c = await loadConfig();
+        if (c.serverUrl) checkConnection(c.serverUrl, false);
+      }
+      last = next;
+    });
+    return () => sub.remove();
+  }, []);
+
+  /** 서버 연결 점검(2027-01-01) — 같은 와이파이인지(폰 IP·서버 IP 앞 세 자리)까지 가려 대화창에 알린다.
+   *  처음 켤 땐 결과를 늘 알리고, 다시 열 땐 상태가 바뀌었을 때만(같은 안내를 되풀이하지 않게). */
+  const connRef = useRef(null);
+  async function checkConnection(serverUrl, always) {
+    const net = await readNetwork();
+    const problem = await diagnose({ serverUrl, netState: net, ping: checkServer });
+    const key = problem ? problem.title : "ok";
+    if (!always && connRef.current === key) return;
+    connRef.current = key;
+    addAI(problem
+      ? `⚠️ ${problem.title}\n${problem.body}`
+      : `✅ 서버(${displayAddress(serverUrl)})에 연결돼 있어요${net?.ip ? ` — 폰(${net.ip})과 같은 와이파이예요` : ""}.`);
+  }
 
   function push(role, text) {
     setMessages((m) => [...m, { role, text, key: String(Date.now() + Math.random()) }]);

@@ -8,24 +8,11 @@ import {
   View, Text, TouchableOpacity, StyleSheet, ActivityIndicator,
 } from "react-native";
 import { WebView } from "react-native-webview";
-import * as Network from "expo-network";
 
 import { checkServer } from "../lib/api";
 import { diagnose } from "../lib/serverCheck";
+import { readNetwork } from "../lib/network";
 import { C } from "../theme";
-
-/** 네트워크 상태를 판정 로직이 쓰는 형태로 정리 — 못 읽으면 null(모름). */
-async function readNetwork() {
-  try {
-    const st = await Network.getNetworkStateAsync();
-    return {
-      isConnected: st.isConnected,
-      isWifi: st.type == null ? null : st.type === Network.NetworkStateType.WIFI,
-    };
-  } catch (_) {
-    return null;
-  }
-}
 
 export default function ServerScreen({ serverUrl, onClose }) {
   const [problem, setProblem] = useState(undefined);  // undefined=확인 중, null=정상

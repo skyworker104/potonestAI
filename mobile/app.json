@@ -2,7 +2,7 @@
   "expo": {
     "name": "PhotoNest 업로더",
     "slug": "photonest-uploader",
-    "version": "1.5.0",
+    "version": "1.5.1",
     "orientation": "portrait",
     "scheme": "photonest",
     "userInterfaceStyle": "dark",
@@ -29,11 +29,11 @@
           "processing"
         ]
       },
-      "buildNumber": "7"
+      "buildNumber": "8"
     },
     "android": {
       "package": "com.photonest.uploader",
-      "versionCode": 7,
+      "versionCode": 8,
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundImage": "./assets/adaptive-bg.png"

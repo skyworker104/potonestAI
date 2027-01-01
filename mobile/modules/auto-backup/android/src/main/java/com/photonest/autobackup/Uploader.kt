@@ -1,6 +1,7 @@
 package com.photonest.autobackup
 
 import android.content.Context
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -33,6 +34,33 @@ class Uploader(private val context: Context, private val serverUrl: String) {
     } catch (_: Exception) {
       false
     } finally {
+      conn?.disconnect()
+    }
+  }
+
+  /** 서버에 이미 있는 항목의 id. 확인하지 못하면(예전 서버·연결 문제) 빈 목록 — 평소처럼 올리면 된다. */
+  fun alreadyOnServer(items: List<MediaItem>): Set<Long> {
+    val hashes = items.mapNotNull { item -> MediaScanner.contentHash(context, item)?.let { item.id to it } }
+    if (hashes.isEmpty()) return emptySet()
+    var conn: HttpURLConnection? = null
+    return try {
+      conn = URL("$serverUrl/api/upload/check").openConnection() as HttpURLConnection
+      current = conn
+      conn.requestMethod = "POST"
+      conn.doOutput = true
+      conn.connectTimeout = 10_000
+      conn.readTimeout = 30_000
+      conn.setRequestProperty("Content-Type", "application/json")
+      val body = JSONObject().put("hashes", JSONArray(hashes.map { it.second })).toString()
+      conn.outputStream.use { it.write(body.toByteArray()) }
+      if (conn.responseCode != 200) return emptySet()
+      val found = JSONObject(conn.inputStream.bufferedReader().use { it.readText() }).getJSONArray("exists")
+      val known = (0 until found.length()).mapTo(HashSet()) { found.getString(it) }
+      hashes.filter { it.second in known }.mapTo(HashSet()) { it.first }
+    } catch (_: Exception) {
+      emptySet()
+    } finally {
+      current = null
       conn?.disconnect()
     }
   }

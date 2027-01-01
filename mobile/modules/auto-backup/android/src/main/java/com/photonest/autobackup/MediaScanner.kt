@@ -4,8 +4,11 @@ import android.content.ContentUris
 import android.content.Context
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
+import java.io.FileInputStream
 import java.io.InputStream
+import java.security.MessageDigest
 
 data class MediaItem(
   val id: Long,
@@ -58,6 +61,41 @@ object MediaScanner {
     items.sortByDescending { it.takenMs }
     val scoped = if (cfg.recentCount > 0) items.take(cfg.recentCount) else items
     return scoped.filter { it.id !in done }
+  }
+
+  /** 서버와 같은 중복 판정 값: md5(파일 크기 + 앞 4MB). backend/upload.py _hash_file과 맞아야 한다. */
+  fun contentHash(context: Context, item: MediaItem): String? = try {
+    openOriginal(context, item)?.use { fd ->
+      val size = fd.statSize
+      if (size < 0) return null
+      val md = MessageDigest.getInstance("MD5")
+      md.update(size.toString().toByteArray())
+      FileInputStream(fd.fileDescriptor).use { src ->
+        val buf = ByteArray(64 * 1024)
+        var left = 4 * 1024 * 1024
+        while (left > 0) {
+          val n = src.read(buf, 0, minOf(buf.size, left))
+          if (n < 0) break
+          md.update(buf, 0, n)
+          left -= n
+        }
+      }
+      md.digest().joinToString("") { "%02x".format(it) }
+    }
+  } catch (_: Exception) {
+    null // 확인 못 하면 그냥 올린다 — 서버가 받은 뒤 한 번 더 가린다
+  }
+
+  private fun openOriginal(context: Context, item: MediaItem): ParcelFileDescriptor? {
+    val resolver = context.contentResolver
+    if (Build.VERSION.SDK_INT >= 29) {
+      try {
+        return resolver.openFileDescriptor(MediaStore.setRequireOriginal(item.uri), "r")
+      } catch (_: SecurityException) {
+      } catch (_: UnsupportedOperationException) {
+      }
+    }
+    return resolver.openFileDescriptor(item.uri, "r")
   }
 
   /** 원본 그대로(촬영 위치 포함) 연다. 위치 권한이 없으면 일반 방식으로. */

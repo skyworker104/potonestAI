@@ -12,6 +12,7 @@ import { WebView } from "react-native-webview";
 import { checkServer } from "../lib/api";
 import { diagnose } from "../lib/serverCheck";
 import { readNetwork } from "../lib/network";
+import { autoBackupStatus } from "../lib/autoBackup";
 import { C } from "../theme";
 
 export default function ServerScreen({ serverUrl, onClose }) {
@@ -22,7 +23,8 @@ export default function ServerScreen({ serverUrl, onClose }) {
     setProblem(undefined);
     setLoading(true);
     const netState = await readNetwork();
-    setProblem(await diagnose({ serverUrl, netState, ping: checkServer }));
+    const backingUp = !!(await autoBackupStatus())?.running;
+    setProblem(await diagnose({ serverUrl, netState, ping: checkServer, backingUp }));
   }, [serverUrl]);
 
   useEffect(() => { check(); }, [check]);

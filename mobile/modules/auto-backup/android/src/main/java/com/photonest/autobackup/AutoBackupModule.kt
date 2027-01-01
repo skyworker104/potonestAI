@@ -8,10 +8,13 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.NotificationManagerCompat
 import expo.modules.kotlin.exception.Exceptions
+import expo.modules.kotlin.functions.Coroutine
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
 import expo.modules.kotlin.records.Field
 import expo.modules.kotlin.records.Record
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 class AutoBackupOptions : Record {
   @Field val enabled: Boolean = false
@@ -20,6 +23,11 @@ class AutoBackupOptions : Record {
   @Field val device: String = "내폰"
   @Field val albumIds: List<String> = emptyList()
   @Field val recentCount: Int = 0
+}
+
+class AssetRef : Record {
+  @Field val id: String = ""
+  @Field val isVideo: Boolean = false
 }
 
 class AutoBackupModule : Module() {
@@ -47,6 +55,16 @@ class AutoBackupModule : Module() {
 
     AsyncFunction("markUploaded") { ids: List<String> ->
       BackupStore(context).markDone(ids.mapNotNull { it.toLongOrNull() })
+    }
+
+    /** '백업 시작'에서도 보내기 전에 묻는다 — 서버에 이미 있는 asset id만 돌려준다. */
+    AsyncFunction("alreadyOnServer") Coroutine { serverUrl: String, assets: List<AssetRef> ->
+      withContext(Dispatchers.IO) {
+        val items = assets.mapNotNull { a ->
+          a.id.toLongOrNull()?.let { MediaItem(it, "", "", a.isVideo, 0, 0) }
+        }
+        Uploader(context, serverUrl).alreadyOnServer(items).map { it.toString() }
+      }
     }
 
     Function("setManualRunning") { on: Boolean -> AutoBackupWorker.manualRunning.set(on) }

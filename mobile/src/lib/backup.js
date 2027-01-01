@@ -2,7 +2,9 @@
 import * as MediaLibrary from "expo-media-library";
 import { uploadAsset } from "./api";
 import { loadConfig, markUploaded } from "./storage";
-import { noteUploaded, setManualRunning } from "./autoBackupNative";
+import { alreadyOnServer, noteUploaded, setManualRunning } from "./autoBackupNative";
+
+const CHECK_BATCH = 50;
 
 let _cancel = false;
 export function cancelBackup() { _cancel = true; }
@@ -75,9 +77,17 @@ async function backup(opts, onProgress) {
   onProgress({ ...stat });
   const uploaded = [];
 
-  for (const a of assets) {
+  let onServer = new Set();
+  for (const [i, a] of assets.entries()) {
     if (_cancel) break;
     try {
+      // 보내기 전에 묶음으로 물어 이미 있는 것은 전송 없이 건너뛴다
+      if (i % CHECK_BATCH === 0) onServer = await alreadyOnServer(cfg.serverUrl, assets.slice(i, i + CHECK_BATCH));
+      if (onServer.has(String(a.id))) {
+        stat.duplicate++; stat.done++; uploaded.push(a.id); noteUploaded(a.id);
+        onProgress({ ...stat });
+        continue;
+      }
       const info = await MediaLibrary.getAssetInfoAsync(a, { shouldDownloadFromNetwork: true });
       const status = await uploadAsset(cfg.serverUrl, { ...a, localUri: info.localUri }, cfg.device);
       if (status === "saved") { stat.saved++; uploaded.push(a.id); noteUploaded(a.id); }

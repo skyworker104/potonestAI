@@ -21,7 +21,7 @@ from typing import List, Optional
 from xml.sax.saxutils import escape
 
 import numpy as np
-from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi import APIRouter, Body, File, Form, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, JSONResponse
 
 from . import db, indexer
@@ -70,6 +70,8 @@ def _hash_file(path: Path):
 
 # 방금 업로드되어 아직 색인 전인 파일의 해시 (비동기 색인 지연 동안의 중복 방지)
 _recent_hashes = set()
+# 중복 확인 → 이름 정하기 → 옮기기를 한 번에 하나씩 (업로드가 여러 스레드에서 겹쳐도 덮어쓰지 않게)
+_save_lock = threading.Lock()
 
 
 def _hash_exists(hash_):
@@ -223,8 +225,17 @@ def connect_page():
 
 # ---------- 모바일 업로드 ----------
 
+@router.post("/api/upload/check")
+def upload_check(hashes: List[str] = Body(..., embed=True)):
+    """폰이 보내기 전에 묻는다 — 해시(_hash_file과 같은 방식) 중 이미 있는 것만 돌려준다."""
+    if len(hashes) > 500:
+        raise HTTPException(status_code=413, detail="한 번에 500개까지 확인할 수 있습니다.")
+    return {"exists": [h for h in hashes if _hash_exists(h)]}
+
+
+# async로 바꾸지 말 것: 파일 저장·해시가 서버 전체를 멈춰, 큰 동영상을 받는 동안 다른 요청이 응답을 못 받는다.
 @router.post("/api/upload")
-async def upload(
+def upload(
     files: List[UploadFile] = File(...),
     device: str = Form("phone"),
     meta: str = Form("{}"),  # {filename: lastModified(ms)} — EXIF 없는 파일 날짜 보존
@@ -255,18 +266,21 @@ async def upload(
         if ext not in indexer.IMAGE_EXTS | indexer.VIDEO_EXTS:
             results.append({"name": name, "status": "unsupported"})
             continue
-        tmp = dest_dir / f".uploading-{portable_name(name)}"
+        tmp = dest_dir / f".uploading-{secrets.token_hex(4)}-{portable_name(name)}"
         try:
             with open(tmp, "wb") as out:  # 스트리밍 저장 — 대용량 동영상 대응
                 shutil.copyfileobj(f.file, out, length=1024 * 1024)
             h = _hash_file(tmp)
-            if _hash_exists(h):
+            with _save_lock:
+                duplicate = _hash_exists(h)
+                if not duplicate:
+                    dst = _unique_path(dest_dir, name)
+                    tmp.rename(dst)
+                    _recent_hashes.add(h)
+            if duplicate:
                 tmp.unlink()
                 results.append({"name": name, "status": "duplicate"})
                 continue
-            dst = _unique_path(dest_dir, name)
-            tmp.rename(dst)
-            _recent_hashes.add(h)
             if client_vec is not None:  # 폰이 만든 임베딩 — 색인 시 부착
                 db.save_pending_embedding(h, embed_model, client_vec)
             lm = meta_map.get(f.filename)

@@ -7,6 +7,7 @@
  * @param serverUrl 저장된 서버 주소 (없을 수 있음)
  * @param netState  {isConnected, isWifi, ip} — isWifi·ip는 모르면 null
  * @param ping      서버 확인 함수 (실패 시 throw)
+ * @param backingUp 지금 이 폰이 백업 중인지 — 서버가 사진을 받느라 늦게 답하는 것을 꺼진 것으로 오해하지 않게
  * @returns null이면 열어도 된다. 아니면 {title, body}.
  */
 /**
@@ -25,7 +26,7 @@ function sameNetwork(phoneIp, serverUrl) {
 const RECONNECT_HINT =
   "서버 IP가 바뀌었다면 서버(태블릿)에 “핸드폰 연결용 QR 띄워줘”라고 한 뒤, 앱의 설정 → 📷 QR 스캔이나 🔢 핀 번호로 다시 연결하세요.";
 
-async function diagnose({ serverUrl, netState, ping }) {
+async function diagnose({ serverUrl, netState, ping, backingUp = false }) {
   if (!serverUrl) {
     return {
       title: "서버에 연결되어 있지 않아요",
@@ -42,6 +43,12 @@ async function diagnose({ serverUrl, netState, ping }) {
     await ping(serverUrl);
     return null;
   } catch (_) {
+    if (backingUp) {
+      return {
+        title: "백업 중이라 서버가 바빠요",
+        body: "지금 이 폰의 사진을 받느라 응답이 늦어요. 백업은 계속되고 있으니 잠시 뒤 다시 시도해 주세요.",
+      };
+    }
     // 와이파이가 아님이 확실할 때만 그렇게 말한다. 모르면(null) 일반 안내.
     if (netState && netState.isWifi === false) {
       return {

@@ -62,6 +62,16 @@ const cases = [
     args: { serverUrl: URL, netState: { isConnected: true, isWifi: false, ip: "10.20.30.40" }, ping: fail },
     expect: "집 와이파이가 아니에요",
   },
+  {
+    name: "백업 중이면 서버가 바쁘다고 안내한다",
+    args: { serverUrl: URL, netState: { isConnected: true, isWifi: true, ip: "192.168.0.5" }, ping: fail, backingUp: true },
+    expect: "백업 중이라 서버가 바빠요",
+  },
+  {
+    name: "백업 중이어도 서버가 답하면 정상",
+    args: { serverUrl: URL, netState: { isConnected: true, isWifi: true }, ping: async () => ({}), backingUp: true },
+    expect: null,
+  },
 ];
 
 const { sameNetwork } = require("./serverCheck");

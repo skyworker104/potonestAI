@@ -13,3 +13,15 @@ export function setManualRunning(on) {
 export function noteUploaded(id) {
   Native?.markUploaded([String(id)]).catch(() => {});
 }
+
+/** 서버에 이미 있는 asset id 집합. 물어볼 수 없으면 빈 집합 — 평소처럼 올리고 서버가 중복을 가린다. */
+export async function alreadyOnServer(serverUrl, assets) {
+  if (!Native?.alreadyOnServer) return new Set();
+  try {
+    return new Set(await Native.alreadyOnServer(
+      serverUrl, assets.map((a) => ({ id: String(a.id), isVideo: a.mediaType === "video" })),
+    ));
+  } catch {
+    return new Set();
+  }
+}

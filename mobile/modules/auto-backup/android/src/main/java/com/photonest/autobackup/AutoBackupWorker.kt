@@ -74,10 +74,15 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : Worker(cont
     try {
       var lastShown = SystemClock.elapsedRealtime()
       while (queue.isNotEmpty() && !interrupted) {
-        for (item in queue) {
+        var onServer: Set<Long> = emptySet()
+        for ((index, item) in queue.withIndex()) {
           if (isStopped || manualRunning.get()) { interrupted = true; break }
+          // 보내기 전에 묶음으로 물어 이미 있는 것은 전송 없이 건너뛴다
+          if (index % CHECK_BATCH == 0) {
+            onServer = up.alreadyOnServer(queue.subList(index, minOf(index + CHECK_BATCH, queue.size)))
+          }
           val result = try {
-            up.upload(item, cfg.device)
+            if (item.id in onServer) UploadResult.DUPLICATE else up.upload(item, cfg.device)
           } catch (_: SourceException) {
             UploadResult.ERROR
           } catch (_: IOException) {
@@ -112,7 +117,11 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : Worker(cont
       if (done < total) parts += "남은 ${total - done}개는 집 와이파이에서 이어서 올려요"
       val text = parts.joinToString(" · ")
       store.lastResult = text
-      notifier.finished(if (done < total) "자동 백업이 잠시 멈췄어요" else "자동 백업 완료 — ${saved}개", text)
+      notifier.finished(when {
+        done < total -> "자동 백업이 잠시 멈췄어요"
+        saved == 0 -> "자동 백업 완료 — 새로 올린 사진 없음"
+        else -> "자동 백업 완료 — ${saved}개"
+      }, text)
     }
   }
 
@@ -135,6 +144,7 @@ class AutoBackupWorker(context: Context, params: WorkerParameters) : Worker(cont
 
   companion object {
     private const val TAG = "PhotonestAutoBackup"
+    private const val CHECK_BATCH = 50
     val running = AtomicBoolean(false)
     val manualRunning = AtomicBoolean(false) // 앱에서 직접 백업 중이면 겹쳐 돌지 않는다
   }

@@ -146,9 +146,14 @@ export default function ChatScreen() {
   /** 서버 연결 점검(2027-01-01) — 같은 와이파이인지(폰 IP·서버 IP 앞 세 자리)까지 가려 대화창에 알린다.
    *  처음 켤 땐 결과를 늘 알리고, 다시 열 땐 상태가 바뀌었을 때만(같은 안내를 되풀이하지 않게). */
   const connRef = useRef(null);
+  const busyRef = useRef(false);
+  busyRef.current = busy;
   async function checkConnection(serverUrl, always) {
     const net = await readNetwork();
-    const problem = await diagnose({ serverUrl, netState: net, ping: checkServer });
+    const problem = await diagnose({
+      serverUrl, netState: net, ping: checkServer,
+      backingUp: busyRef.current || !!(await autoBackupStatus())?.running,
+    });
     const key = problem ? problem.title : "ok";
     if (!always && connRef.current === key) return;
     connRef.current = key;

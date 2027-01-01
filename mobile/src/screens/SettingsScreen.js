@@ -1,9 +1,10 @@
 /** 설정 화면 — 앱 버전, 연결 상태(QR·핀 번호·대화로 서버 다시 연결), 백업 범위. */
-import React, { useState } from "react";
-import { View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet } from "react-native";
+import React, { useEffect, useState } from "react";
+import { AppState, View, Text, TextInput, ScrollView, TouchableOpacity, StyleSheet } from "react-native";
 
 import { versionLine } from "../lib/version";
 import { displayAddress, extractPin } from "../lib/serverAddress";
+import { autoBackupStatus, requestAutoBackupPermissions } from "../lib/autoBackup";
 import { C } from "../theme";
 
 function Row({ label, value, hint, onPress, action }) {
@@ -25,6 +26,14 @@ export default function SettingsScreen({
 }) {
   const [pinOpen, setPinOpen] = useState(false);
   const [pinText, setPinText] = useState("");
+  const [auto, setAuto] = useState(null); // 안드로이드 자동 백업 상태
+  useEffect(() => {
+    const load = () => autoBackupStatus().then(setAuto);
+    load();
+    // 권한 창이나 폰 설정에서 돌아오면 다시 읽는다
+    const sub = AppState.addEventListener("change", (st) => { if (st === "active") load(); });
+    return () => sub.remove();
+  }, []);
   const pin = extractPin(pinText, { bare: true });
   const folders = cfg?.albums?.length
     ? cfg.albums.map((a) => a.title).join(", ")
@@ -108,6 +117,22 @@ export default function SettingsScreen({
           value={cfg?.autoBackup ? (cfg?.wifiOnly ? "켜짐 (와이파이에서만)" : "켜짐") : "꺼짐"}
           hint="대화창에서 “와이파이에서 자동으로 올려줘”라고 하면 바뀝니다."
         />
+        {!!auto && !!cfg?.autoBackup && (
+          <Row
+            label="마지막 자동 점검"
+            value={auto.running ? "지금 올리는 중"
+              : auto.lastRunAt ? `${new Date(auto.lastRunAt).toLocaleString("ko-KR")} — ${auto.lastResult}` : "아직 없음"}
+          />
+        )}
+        {!!auto && !!cfg?.autoBackup && !(auto.batteryExempt && auto.notificationsEnabled) && (
+          <Row
+            label="⚠️ 권한이 더 필요해요"
+            value={[!auto.batteryExempt && "배터리 최적화 제외", !auto.notificationsEnabled && "알림"].filter(Boolean).join(", ")}
+            hint="배터리 최적화에서 빼 두지 않으면 앱을 오래 안 열 때 자동 백업이 늦어져요. 눌러서 허용해 주세요."
+            action="›"
+            onPress={() => requestAutoBackupPermissions()}
+          />
+        )}
 
         <Text style={s.section}>앱 정보</Text>
         <Row

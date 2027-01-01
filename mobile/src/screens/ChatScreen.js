@@ -16,7 +16,7 @@ import { diagnose } from "../lib/serverCheck";
 import { readNetwork } from "../lib/network";
 import { runBackup, cancelBackup } from "../lib/backup";
 import { loadConfig, saveConfig } from "../lib/storage";
-import { registerAutoBackup, unregisterAutoBackup } from "../lib/backgroundTask";
+import { autoBackupStatus, requestAutoBackupPermissions, syncAutoBackup } from "../lib/autoBackup";
 import {
   isSpeechAvailable, requestSpeechPermission, startListening, stopListening,
   useSpeechEvent, transcriptOf, sendRemote,
@@ -110,6 +110,26 @@ export default function ChatScreen() {
     })();
   }, []);
 
+  // 자동 백업 쪽에 설정을 맞춘다 — 켤 때, 그리고 서버·폴더·범위·자동 백업 설정이 바뀔 때마다
+  const syncKey = cfg && JSON.stringify([cfg.serverUrl, cfg.autoBackup, cfg.wifiOnly, cfg.device, cfg.scope, cfg.albums]);
+  useEffect(() => {
+    if (!cfg) return;
+    syncAutoBackup(cfg).catch((e) => addAI("자동 백업 예약에 실패했어요: " + (e.message || "알 수 없는 오류")));
+  }, [syncKey]);
+
+  // 예전 버전에서 자동 백업을 켜 둔 분께 새로 필요한 권한(알림·배터리)을 한 번만 여쭙는다
+  useEffect(() => {
+    if (!cfg?.autoBackup || cfg.autoPermAsked) return;
+    (async () => {
+      const st = await autoBackupStatus();
+      if (st && !(st.batteryExempt && st.notificationsEnabled)) {
+        addAI("앱을 켜지 않아도 자동 백업이 되도록 알림과 배터리 사용 권한을 허용해 주세요.");
+        await requestAutoBackupPermissions();
+      }
+      setCfg(await saveConfig({ autoPermAsked: true }));
+    })();
+  }, [cfg?.autoBackup, cfg?.autoPermAsked]);
+
   // 앱을 다시 열 때(백그라운드 → 앞으로)도 서버에 닿는지 다시 본다 — 안드로이드의 '다시 실행'은 대개 이어 열기다
   useEffect(() => {
     let last = AppState.currentState;
@@ -167,9 +187,14 @@ export default function ChatScreen() {
         return connectByPin(action.pin);
       case "set_auto": {
         const next = await saveConfig({ autoBackup: action.value, wifiOnly: !!action.wifiOnly });
-        setCfg(next);
-        if (action.value) await registerAutoBackup();
-        else await unregisterAutoBackup();
+        if (action.value) {
+          if (!(await ensureMediaPermission())) {
+            addAI("자동 백업을 하려면 사진 접근 권한이 필요해요. 폰 설정에서 사진 접근을 ‘모두 허용’으로 바꿔 주세요.");
+          }
+          await requestAutoBackupPermissions();
+          await saveConfig({ autoPermAsked: true });
+        }
+        setCfg(action.value ? { ...next, autoPermAsked: true } : next);
         return;
       }
       case "set_scope": {
@@ -292,6 +317,10 @@ export default function ChatScreen() {
   }
 
   async function ensureMediaPermission() {
+    // 이미 허용된 권한을 또 요청하면 최신 안드로이드에선 창 없이 바로 답이 오고, RN은 그 답을 화면이 다시
+    // 앞으로 올 때까지 전하지 않아 여기서 멈춘다 — 먼저 확인하고 없을 때만 요청한다
+    const now = await MediaLibrary.getPermissionsAsync(false, ["photo", "video"]);
+    if (now.status === "granted") return true;
     const { status } = await MediaLibrary.requestPermissionsAsync(false, ["photo", "video"]);
     return status === "granted";
   }
@@ -300,6 +329,10 @@ export default function ChatScreen() {
     if (busy) { addAI("이미 백업 중이에요. ‘얼마나 했어?’로 진행상황을 볼 수 있어요."); return; }
     if (!(await ensureMediaPermission())) {
       addAI("사진 접근 권한이 필요해요. 설정에서 사진 접근을 허용해 주세요.");
+      return;
+    }
+    if ((await autoBackupStatus())?.running) {
+      addAI("지금 자동 백업이 올리고 있어요. 끝나면 알림으로 알려드릴게요.");
       return;
     }
     setBusy(true); setProgress({ done: 0, total: 0, saved: 0, duplicate: 0, error: 0 });

@@ -227,7 +227,7 @@ function analyze(rawText, ctx = {}) {
       intent: "auto_on",
       slots: { wifiOnly },
       reply: wifiOnly
-        ? "네! 지정한 와이파이에 연결될 때마다 새 사진을 자동으로 백업할게요. (휴대폰 설정에서 백그라운드 새로고침을 켜두면 더 잘 동작해요.)"
+        ? "네! 지정한 와이파이에 연결될 때마다 새 사진을 자동으로 백업할게요. 앱을 켜지 않아도 되고, 시작할 때와 끝났을 때 알림으로 알려드려요."
         : "자동 백업을 켰어요. 새 사진이 생기면 알아서 올려둘게요.",
       action: { type: "set_auto", value: true, wifiOnly },
     };

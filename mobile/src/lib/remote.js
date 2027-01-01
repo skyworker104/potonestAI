@@ -29,6 +29,8 @@ export function isSpeechAvailable() {
 export async function requestSpeechPermission() {
   if (!Module) return false;
   try {
+    // 이미 허용됐으면 다시 요청하지 않는다 — 최신 안드로이드에서 응답이 오지 않아 멈춘다
+    if ((await Module.getPermissionsAsync())?.granted) return true;
     const res = await Module.requestPermissionsAsync();
     return !!res?.granted;
   } catch (_) {

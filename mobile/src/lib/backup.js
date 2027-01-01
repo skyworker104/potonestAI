@@ -2,6 +2,7 @@
 import * as MediaLibrary from "expo-media-library";
 import { uploadAsset } from "./api";
 import { loadConfig, markUploaded } from "./storage";
+import { noteUploaded, setManualRunning } from "./autoBackupNative";
 
 let _cancel = false;
 export function cancelBackup() { _cancel = true; }
@@ -9,9 +10,9 @@ export function cancelBackup() { _cancel = true; }
 /**
  * 백업 대상 asset 수집.
  * opts.range: 'all' | 'recent'(count), opts.media: 'image'|'video'|undefined
- * onlyAfter: epoch(ms) — 자동 백업 시 마지막 백업 이후 생성분만.
+ * skipIds: 이미 올린 asset id — 자동 백업 시 다시 보내지 않는다.
  */
-export async function collectAssets({ range = "all", count = 50, media, onlyAfter = 0, albums = [] } = {}) {
+export async function collectAssets({ range = "all", count = 50, media, skipIds = [], albums = [] } = {}) {
   const mediaType =
     media === "video" ? ["video"] : media === "image" ? ["photo"] : ["photo", "video"];
   const first = range === "recent" ? Math.min(count, 100) : 100;
@@ -36,12 +37,13 @@ export async function collectAssets({ range = "all", count = 50, media, onlyAfte
   // 여러 앨범에 같은 사진이 들어갈 수 있어 중복 제거
   const seen = new Set();
   assets = assets.filter((a) => (seen.has(a.id) ? false : seen.add(a.id)));
-  if (onlyAfter) {
-    assets = assets.filter((a) => (a.creationTime || 0) * 1000 > onlyAfter);
-  }
   // 최신순 정렬 + 최근 N장 제한
   assets.sort((a, b) => (b.creationTime || 0) - (a.creationTime || 0));
   if (range === "recent") assets = assets.slice(0, count);
+  if (skipIds.length) {
+    const skip = new Set(skipIds);
+    assets = assets.filter((a) => !skip.has(a.id));
+  }
   return assets;
 }
 
@@ -50,13 +52,22 @@ export async function collectAssets({ range = "all", count = 50, media, onlyAfte
  * 각 asset은 getAssetInfoAsync로 localUri(원본, GPS 포함)를 얻어 업로드한다.
  */
 export async function runBackup(opts = {}, onProgress = () => {}) {
+  setManualRunning(true); // 안드로이드 자동 백업과 겹쳐 올리지 않게
+  try {
+    return await backup(opts, onProgress);
+  } finally {
+    setManualRunning(false);
+  }
+}
+
+async function backup(opts, onProgress) {
   _cancel = false;
   const cfg = await loadConfig();
   if (!cfg.serverUrl) throw new Error("서버 미연결");
 
   const scope = opts.scope || cfg.scope || { range: "all" };
   const assets = await collectAssets({
-    ...scope, media: opts.media, onlyAfter: opts.onlyAfter || 0,
+    ...scope, media: opts.media, skipIds: opts.newOnly ? cfg.uploadedIds : [],
     albums: cfg.albums || [],
   });
 
@@ -69,8 +80,8 @@ export async function runBackup(opts = {}, onProgress = () => {}) {
     try {
       const info = await MediaLibrary.getAssetInfoAsync(a, { shouldDownloadFromNetwork: true });
       const status = await uploadAsset(cfg.serverUrl, { ...a, localUri: info.localUri }, cfg.device);
-      if (status === "saved") { stat.saved++; uploaded.push(a.id); }
-      else if (status === "duplicate") { stat.duplicate++; uploaded.push(a.id); }
+      if (status === "saved") { stat.saved++; uploaded.push(a.id); noteUploaded(a.id); }
+      else if (status === "duplicate") { stat.duplicate++; uploaded.push(a.id); noteUploaded(a.id); }
       else stat.error++;
     } catch {
       stat.error++;
